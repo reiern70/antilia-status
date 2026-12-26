@@ -10,7 +10,7 @@ use antilia_status::checks::CheckResult;
 use antilia_status::monitor::Kind;
 use antilia_status::now;
 use antilia_status::store::Recorded;
-use bails::push::{Audience, Push};
+use bails::push::Push;
 use common::{Site, monitor};
 use http::StatusCode;
 
@@ -36,10 +36,7 @@ fn tell(site: &Site, monitors: &[i64], all: bool) {
         all,
     };
     let push = Push::new().fire_of(CHANGED, &changes).unwrap();
-    site.tester
-        .app()
-        .pusher()
-        .send(Audience::topic(CHANGED.as_str().to_owned()), push);
+    site.tester.app().pusher().send(CHANGED, push);
 }
 
 fn row(id: i64, field: &str) -> String {
