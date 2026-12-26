@@ -239,6 +239,8 @@ impl DataPage for DashboardPage {
                     cx.add(&BOARD);
                     return;
                 }
+                // Without a monitor to render, the page stays as it is, where an empty answer would load it again.
+                cx.keep_page();
                 let shown = &page.data().rows;
                 let mut changed = changes.monitors.iter().filter(|id| shown.contains_key(id)).peekable();
                 if changed.peek().is_some() {

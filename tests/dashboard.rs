@@ -3,6 +3,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use antilia_status::bell::{CHANGED, Changes};
 use antilia_status::checks::CheckResult;
@@ -120,11 +121,39 @@ async fn a_push_of_another_change_renders_the_whole_list() {
     site.tester
         .assert_updated("board")
         .assert_invisible("board:empty")
-        .assert_text(&row(shop, "name"), "Shop");
+        .assert_text(&row(shop, "open:name"), "Shop");
 
     // The page still hears of what comes after.
     checked(&site, shop, Some(80)).await;
     tell(&site, &[shop], false);
     site.tester.receive().await;
     site.tester.assert_text(&row(shop, "millis"), "80 ms");
+}
+
+#[tokio::test]
+#[ignore = "measures; run it with --release --nocapture"]
+async fn a_push_with_200_monitors() {
+    let mut site = Site::new().await;
+    let mut ids = Vec::new();
+    for n in 0..200 {
+        ids.push(add(&site, &format!("Monitor {n}")).await);
+    }
+    for _ in 0..40 {
+        for id in &ids {
+            checked(&site, *id, Some(120)).await;
+        }
+    }
+    site.tester.get("/admin").await;
+    println!("the page: {} bytes", site.tester.html().len());
+    site.tester.connect().await;
+    for changed in [1, 10, 200] {
+        tell(&site, &ids[..changed], false);
+        let start = Instant::now();
+        site.tester.receive().await;
+        let took = start.elapsed();
+        let updates = &site.tester.ajax_answer().unwrap().updates;
+        assert_eq!(updates.len(), changed + 1);
+        let bytes: usize = updates.iter().map(|update| update.html.len()).sum();
+        println!("{changed} changed: {took:?} with the tester's own work, {bytes} bytes");
+    }
 }
