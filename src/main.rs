@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let bell = Bell::default();
     let checker = Checker::default();
-    let app = antilia_status::app(store.clone(), bell.clone())
+    let app = antilia_status::app(store.clone(), bell.clone(), checker.clone())
         .mode(Mode::Development)
         .build();
     let listener = tokio::net::TcpListener::bind(address).await?;
