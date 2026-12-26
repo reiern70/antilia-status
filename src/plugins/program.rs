@@ -1,39 +1,30 @@
-//! Plugins that are programs: the executable files of the folder that `ANTILIA_PLUGINS` names. `docs/plugins.md` tells
-//! how one is spoken to.
+//! Plugins that are programs: the executable files of the [`folder`](crate::plugins::folder). `docs/plugins.md` tells how
+//! one is spoken to.
 //!
 //! Such a program is trusted code: it makes its own connections, and only Linux keeps it from the server's files, as
 //! [`confine`](crate::plugins::confine) tells. So only whoever owns the server installs one, and a file that others may
 //! write is refused. What is bounded here is what a mistake in one may do: its time, its output, the processes it leaves,
 //! and what it learns of the server without asking.
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bails::BoxFuture;
-use rustix::process::{Pid, Signal, geteuid, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::runtime::Handle;
-use tokio::sync::{OnceCell, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 use tokio::time::{sleep, timeout};
 
 use crate::plugins::confine::Confinement;
+use crate::plugins::last_words::LastWords;
 use crate::plugins::protocol::{self, Described, Secrets};
 use crate::plugins::settings::Settings;
 use crate::plugins::{About, Asked, Outcome, Plugin};
-
-/// What the ids of these plugins begin with, so that none takes the place of one that is compiled in.
-const PREFIX: &str = "program-";
-
-/// The most characters of a file's name without its extension.
-const LONGEST_NAME: usize = 60;
 
 /// How long a program may take to describe itself.
 const DESCRIBE_LIMIT: Duration = Duration::from_secs(5);
@@ -41,183 +32,18 @@ const DESCRIBE_LIMIT: Duration = Duration::from_secs(5);
 /// The most bytes of an answer.
 const MOST_OUTPUT: usize = 64 * 1024;
 
-/// How much of the end of its error output goes to the log.
-const LAST_ERRORS: usize = 4 * 1024;
-
 /// How long its output is still read once it ended, when a process that left its group holds it open.
 const AFTER_ITS_END: Duration = Duration::from_millis(500);
 
 /// What a program sees of the server's environment.
 const ENVIRONMENT: [&str; 5] = ["PATH", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
-/// The programs of a folder.
-#[derive(Default)]
-pub struct Programs {
-    /// By their ids.
-    found: BTreeMap<String, Program>,
-    /// Why the folder is not used.
-    refused: Option<String>,
-    confinement: Arc<Confinement>,
-}
-
-/// A program, or a name in the folder that cannot be one.
-pub struct Program {
-    /// Set once it has described itself, or could not be used, for the reason.
-    described: OnceCell<Result<Arc<dyn Plugin>, String>>,
-    file: Arc<File>,
-}
-
 /// An executable file.
 #[derive(Debug)]
-struct File {
-    id: String,
-    path: PathBuf,
-    confinement: Arc<Confinement>,
-}
-
-impl Programs {
-    /// Looks for the programs of `folder`, and runs none. What it does not take is told in the log.
-    pub fn of(folder: &Path) -> Self {
-        let refused = |why: String| {
-            tracing::error!("no plugin of the folder {} is used: {why}", folder.display());
-            Self {
-                refused: Some(format!("The folder of the plugins is not used: {why}.")),
-                ..Self::default()
-            }
-        };
-        let folder = match std::path::absolute(folder).and_then(|folder| {
-            fs::read_dir(&folder)?;
-            Ok(folder)
-        }) {
-            Ok(folder) => folder,
-            Err(error) => return refused(error.to_string()),
-        };
-        if let Err(why) = only_owner_writes(&folder) {
-            return refused(why);
-        }
-        let entries = match fs::read_dir(&folder).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
-            Ok(entries) => entries,
-            Err(error) => return refused(error.to_string()),
-        };
-        let mut paths: Vec<PathBuf> = entries.iter().map(fs::DirEntry::path).collect();
-        paths.sort();
-        let confinement = Arc::new(Confinement::of(&folder));
-        let mut found: BTreeMap<String, Program> = BTreeMap::new();
-        for path in paths {
-            // Follows a link: what counts is the file it leads to.
-            let is_program = fs::metadata(&path).is_ok_and(|file| file.is_file() && file.mode() & 0o111 != 0);
-            let is_hidden = path
-                .file_name()
-                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
-            if !is_program || is_hidden {
-                tracing::debug!("{} is not a plugin: not an executable file", path.display());
-                continue;
-            }
-            let Some(name) = name_of(&path) else {
-                tracing::error!(
-                    "{} is not used as a plugin: its name has something else than letters, digits, - and _ before its \
-                     extension, or more than {LONGEST_NAME} of them",
-                    path.display()
-                );
-                continue;
-            };
-            let id = format!("{PREFIX}{name}");
-            if let Some(other) = found.get_mut(&id) {
-                tracing::error!(
-                    "neither {} nor {} is used as a plugin: their names differ in the extension alone",
-                    other.file.path.display(),
-                    path.display()
-                );
-                other.described = OnceCell::new_with(Some(Err("two files have its name".into())));
-                continue;
-            }
-            let described = match only_owner_writes(&path) {
-                Ok(()) => OnceCell::new(),
-                Err(why) => {
-                    tracing::error!("{} is not used as a plugin: {why}", path.display());
-                    OnceCell::new_with(Some(Err(why)))
-                }
-            };
-            let file = Arc::new(File {
-                id: id.clone(),
-                path,
-                confinement: confinement.clone(),
-            });
-            found.insert(id, Program { described, file });
-        }
-        Self {
-            found,
-            refused: None,
-            confinement,
-        }
-    }
-
-    /// Those there are, by their ids, usable or not.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &Program)> {
-        self.found.iter().map(|(id, program)| (id.as_str(), program))
-    }
-
-    pub fn get(&self, id: &str) -> Option<&Program> {
-        self.found.get(id)
-    }
-
-    /// What they may read and run.
-    pub fn confinement(&self) -> &Confinement {
-        &self.confinement
-    }
-
-    /// Why the plugin `id` is not there, when it is for the folder.
-    pub fn missing(&self, id: &str) -> Option<&str> {
-        self.refused.as_deref().filter(|_| id.starts_with(PREFIX))
-    }
-}
-
-impl Program {
-    /// The plugin, once it has described itself; or why it cannot be used. `None` until then.
-    pub fn known(&self) -> Option<&Result<Arc<dyn Plugin>, String>> {
-        self.described.get()
-    }
-
-    /// The same, for which it is run, once for all who ask.
-    pub async fn describe(&self) -> &Result<Arc<dyn Plugin>, String> {
-        self.described
-            .get_or_init(async || match self.file.describe().await {
-                Ok(described) => Ok(Arc::new(ProgramPlugin {
-                    file: self.file.clone(),
-                    described,
-                }) as Arc<dyn Plugin>),
-                Err(why) => Err(why),
-            })
-            .await
-    }
-}
-
-/// The name of the program at `path`, without its extension.
-fn name_of(path: &Path) -> Option<&str> {
-    let name = path.file_stem().and_then(OsStr::to_str)?;
-    let good = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
-    (!name.is_empty() && name.len() <= LONGEST_NAME && name.bytes().all(good)).then_some(name)
-}
-
-/// Whether nobody but root and the server's user may change what `path` leads to: neither the file, nor a folder on the
-/// way to it, where another file could take its place. In a folder with the sticky bit, as `/tmp`, nobody may do that to
-/// a file of others.
-fn only_owner_writes(path: &Path) -> Result<(), String> {
-    let path = path.canonicalize().map_err(|error| error.to_string())?;
-    for (depth, part) in path.ancestors().enumerate() {
-        let found = fs::metadata(part).map_err(|error| error.to_string())?;
-        if found.uid() != 0 && found.uid() != geteuid().as_raw() {
-            return Err(format!(
-                "{} belongs to another user than root and the server's",
-                part.display()
-            ));
-        }
-        let is_shared = depth > 0 && found.mode() & 0o1000 != 0;
-        if found.mode() & 0o022 != 0 && !is_shared {
-            return Err(format!("others than its owner may write {}", part.display()));
-        }
-    }
-    Ok(())
+pub struct File {
+    pub id: String,
+    pub path: PathBuf,
+    pub confinement: Arc<Confinement>,
 }
 
 /// A program that has described itself.
@@ -251,6 +77,14 @@ impl Plugin for ProgramPlugin {
 }
 
 impl File {
+    /// The plugin it is, for which it is run. The error says why it is none.
+    pub async fn plugin(self: &Arc<Self>) -> Result<impl Plugin, String> {
+        Ok(ProgramPlugin {
+            described: self.describe().await?,
+            file: self.clone(),
+        })
+    }
+
     async fn describe(&self) -> Result<Described, String> {
         let no_secrets = Secrets::default();
         let run = self.run("describe", String::new(), &no_secrets);
@@ -267,12 +101,7 @@ impl File {
         let child = &mut running.child;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let mut answer = Vec::new();
-        let mut errors = LastErrors {
-            id: &self.id,
-            secrets,
-            kept: Vec::new(),
-            is_cut: false,
-        };
+        let mut errors = LastWords::new(&self.id, secrets.clone());
         let (ended, end) = watch::channel(false);
 
         let write = async {
@@ -378,53 +207,13 @@ async fn read(
 async fn read_errors(
     pipe: Option<impl AsyncRead + Unpin>,
     end: watch::Receiver<bool>,
-    errors: &mut LastErrors<'_>,
+    errors: &mut LastWords,
 ) -> Result<(), String> {
     read(pipe, end, |bytes| {
         errors.keep(bytes);
         Ok(())
     })
     .await
-}
-
-/// The end of what a program wrote as its errors. Dropped, also when the program's time is over, it goes to the log.
-struct LastErrors<'a> {
-    id: &'a str,
-    secrets: &'a Secrets,
-    kept: Vec<u8>,
-    /// Whether something before it was dropped.
-    is_cut: bool,
-}
-
-impl LastErrors<'_> {
-    fn keep(&mut self, bytes: &[u8]) {
-        self.kept.extend_from_slice(bytes);
-        if let Some(more) = self.kept.len().checked_sub(LAST_ERRORS).filter(|more| *more > 0) {
-            self.kept.drain(..more);
-            self.is_cut = true;
-        }
-    }
-
-    /// What is told of it. The first line of what was cut may begin within a secret, which would not be found then.
-    fn told(&self) -> String {
-        let text = String::from_utf8_lossy(&self.kept);
-        let whole = match (self.is_cut, text.split_once('\n')) {
-            (false, _) => &*text,
-            (true, Some((_, whole))) => whole,
-            (true, None) => "",
-        };
-        self.secrets.taken_out(whole.trim_end())
-    }
-}
-
-impl Drop for LastErrors<'_> {
-    fn drop(&mut self) {
-        let told = self.told();
-        if !told.is_empty() {
-            // As `Debug` writes it, in one line: a program is not to write lines of the log.
-            tracing::warn!("the plugin “{}” wrote: {told:?}", self.id);
-        }
-    }
 }
 
 /// A program that runs, in a group of its own with the processes it starts. All of them are killed when it ends, and when
@@ -458,51 +247,5 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.kill_group();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_is_plain() {
-        for (path, name) in [
-            ("/a/ping", Some("ping")),
-            ("/a/free_space.py", Some("free_space")),
-            ("/a/a.b.sh", None),
-            ("/a/a b", None),
-            ("/a/ñ.sh", None),
-        ] {
-            assert_eq!(name_of(Path::new(path)), name, "{path}");
-        }
-        assert_eq!(name_of(Path::new(&"a".repeat(61))), None);
-    }
-
-    #[test]
-    fn the_end_of_the_errors_is_kept_without_half_a_secret() {
-        let described = Described::read(
-            "a",
-            br#"{"protocol":1,"name":"A","settings":[{"id":"key","type":"secret","label":"Key"}]}"#,
-        );
-        let secrets = described.unwrap().secrets(&Settings::default().with("key", "hunter2"));
-        let told = |text: String| {
-            let mut errors = LastErrors {
-                id: "a",
-                secrets: &secrets,
-                kept: Vec::new(),
-                is_cut: false,
-            };
-            for bytes in text.as_bytes().chunks(1000) {
-                errors.keep(bytes);
-            }
-            errors.told()
-        };
-        assert_eq!(told("the key hunter2\n".into()), "the key …");
-        let rest = "x".repeat(LAST_ERRORS - 8);
-        // The cut falls within the first secret.
-        assert_eq!(told(format!("hunter2\nab{rest}")), format!("ab{rest}")[..].to_owned());
-        assert_eq!(told(format!("hunter2 {rest}ab\nend")), "end");
-        assert_eq!(told("hunter2".repeat(1000)), "");
     }
 }

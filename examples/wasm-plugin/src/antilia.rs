@@ -1,4 +1,4 @@
-//! What every plugin in Rust needs: the functions the server calls, and the one it gives. Copy it as it is.
+//! What every plugin in Rust needs: the functions the server calls, and those it gives. Copy it as it is.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +47,22 @@ pub fn http(request: &Request) -> Answer {
     serde_json::from_slice(&answer).expect("the server writes what is agreed")
 }
 
+/// Writes `text` to the log of the server, for its administrator. The server takes the secrets of the settings out, and
+/// keeps the last 4 KiB of a check. A panic is written there by itself.
+pub fn log(text: &str) {
+    #[link(wasm_import_module = "antilia")]
+    unsafe extern "C" {
+        #[link_name = "log"]
+        fn server_log(at: *const u8, len: usize);
+    }
+    // SAFETY: the server reads the bytes before it returns.
+    unsafe { server_log(text.as_ptr(), text.len()) }
+}
+
+fn log_panics() {
+    std::panic::set_hook(Box::new(|panic| log(&panic.to_string())));
+}
+
 /// Gives `len` bytes for the server to write to. Whoever reads them owns them.
 #[unsafe(no_mangle)]
 extern "C" fn allocate(len: usize) -> *mut u8 {
@@ -55,11 +71,13 @@ extern "C" fn allocate(len: usize) -> *mut u8 {
 
 #[unsafe(no_mangle)]
 extern "C" fn describe() -> u64 {
+    log_panics();
     give(&crate::describe())
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn check(at: *mut u8, len: usize) -> u64 {
+    log_panics();
     // SAFETY: the server wrote the settings into bytes that `allocate` gave it, all of them.
     let asked = unsafe { Vec::from_raw_parts(at, len, len) };
     give(&crate::check(
