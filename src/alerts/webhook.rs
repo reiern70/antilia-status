@@ -57,15 +57,19 @@ struct MonitorBody<'a> {
 /// Sends `alert` once, within a time limit of its own. The error is in plain words, without the secret, and names the
 /// host alone, since the rest of an address may hold a token.
 pub async fn send(checker: &Checker, channel: &Channel, alert: &Alert) -> Result<(), String> {
+    send_within(LIMIT, checker, channel, alert).await
+}
+
+async fn send_within(limit: Duration, checker: &Checker, channel: &Channel, alert: &Alert) -> Result<(), String> {
     let url = address(&channel.target)?;
     let secret = channel.secret.as_deref().filter(|secret| !secret.is_empty());
     let secret = secret.ok_or("The webhook has no secret to sign with.")?;
     let request = signed(secret, alert, now())?;
     let host = url.host_str().unwrap_or_default();
     // Only the status matters, so the answer's body is never read.
-    let status = timeout(LIMIT, exchange(&checker.policy, &checker.tls, &url, request, LIMIT))
+    let status = timeout(limit, exchange(&checker.policy, &checker.tls, &url, request, limit))
         .await
-        .map_err(|_| format!("{host} did not answer within {} s.", LIMIT.as_secs()))??
+        .map_err(|_| format!("{host} did not answer within {} s.", limit.as_secs()))??
         .response
         .status();
     judge(host, status)
@@ -419,11 +423,12 @@ mod tests {
         assert!(!error.contains("hidden"), "{error}");
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_receiver_that_never_answers_is_left() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/", listener.local_addr().unwrap());
-        let error = send(&checker(), &channel(&address), &alert(IncidentEvent::Opened)).await;
-        assert_eq!(error.unwrap_err(), "127.0.0.1 did not answer within 10 s.");
+        let limit = Duration::from_secs(1);
+        let error = send_within(limit, &checker(), &channel(&address), &alert(IncidentEvent::Opened)).await;
+        assert_eq!(error.unwrap_err(), "127.0.0.1 did not answer within 1 s.");
     }
 }
