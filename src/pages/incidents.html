@@ -1,9 +1,9 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Incidents · Antilia Status</title></bails:head>
 <h1>Incidents</h1>
-<ul bails:id="messages" class="incident-messages"></ul>
+<div bails:id="messages"></div>
 <div bails:id="opening">
-<p><a href="#" bails:id="write">Open an incident</a></p>
+<p><a href="#" class="button main" bails:id="write">Open an incident</a></p>
 <form bails:id="form" class="card incident-form">
 <ul bails:id="messages" class="incident-messages"></ul>
 <label>Title <input type="text" bails:id="title"></label>
@@ -16,15 +16,15 @@
 </form>
 </div>
 <div bails:id="list">
-<p bails:id="none" class="soft">There are no incidents.</p>
-<ul class="incident-list">
-<li bails:id="rows" class="card">
-<a bails:id="link"><span bails:id="title">Shop is down</span></a>
-<span bails:id="state">Open</span>
-<span bails:id="when" class="soft figure">since 2026-12-26 14:05 UTC</span>
-<span bails:id="about" class="soft">Shop</span>
-</li>
-</ul>
-<p bails:id="pages" class="incident-pages"><a bails:id="newer">Newer</a> <span bails:id="page" class="soft">Page 1 of 2</span> <a bails:id="older">Older</a></p>
+<p class="card" bails:id="none">There are no incidents.</p>
+<div class="table-of" bails:id="some">
+<table bails:id="table">
+<td bails:id="title" class="wide"><a href="/admin/incidents/{{id}}"><strong>{{title}}</strong></a></td>
+<td bails:id="state" class="short"><strong class="{{class}}">{{state}}</strong></td>
+<td bails:id="when" class="when">{{when}}</td>
+<td bails:id="about" class="wide soft">{{about}}</td>
+<td bails:id="actions" class="wide"><div class="row-actions"><a role="button" class="button" data-dt-action="close">Close</a></div></td>
+</table>
+</div>
 </div>
 </bails:extend>

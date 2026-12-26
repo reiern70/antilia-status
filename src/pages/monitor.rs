@@ -1,8 +1,11 @@
 //! One monitor: its response times, uptime and results. Issue #10.
 
+use antilia_widgets::fields;
+use antilia_widgets::table::{AntiliaTable, Column, JsonRows, Place, Reading, TableData, TableState};
+use bails::data::{DataProvider, Query, SortOrder};
 use bails::{
-    Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext, Handle, Label, Link, ListView,
-    Loaded, PageContext, PageLink, Result, TrustedLabel, template,
+    Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext, Handle, InState, Keyed, Label, Link,
+    ListView, Loaded, PageContext, PageLink, Result, TrustedLabel, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,13 +22,13 @@ use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
 use crate::pages::{Id, admin_layout, database, plugins, store, time};
 use crate::plugins::Plugins;
 use crate::state::State;
-use crate::store::{Keep, MonitorState, Span, Store, StoredResult};
+use crate::store::{Keep, MonitorState, ResultOrder, Span, Store, StoredResult, Wanted};
 
 const MINUTE: i64 = 60 * 1000;
 
-/// How many results are shown at first, how many more each time, and at most.
-const RESULTS: u32 = 50;
-const MOST_RESULTS: u32 = 500;
+/// How many results the table shows at once, unless another number of these is chosen.
+const PER_PAGE: u64 = 25;
+const PER_PAGE_CHOICES: [u64; 3] = [PER_PAGE, 50, 100];
 
 /// The most incidents shown, the newest.
 const INCIDENTS: u32 = 20;
@@ -96,15 +99,41 @@ impl Period {
             Self::Year => 5,
         }
     }
+
+    /// From when until when it is at `now`, with the length of a step of the chart and how many there are.
+    fn span(self, monitor: &Monitor, now: i64) -> (i64, i64, i64, u16) {
+        let step = self.step(i64::from(monitor.interval_s) * 1000);
+        let (from, count) = self.since(step, now);
+        (from, now.saturating_add(1), step, count)
+    }
 }
 
-/// What the page keeps: which monitor, and what of it the administrator looks at.
-#[derive(Serialize, Deserialize)]
-pub struct Looking {
+/// Which monitor the page shows, and what of it the administrator looks at.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Looked {
     id: i64,
     period: Period,
     failures_only: bool,
-    results: u32,
+}
+
+/// What the page keeps.
+#[derive(Serialize, Deserialize)]
+pub struct Looking {
+    /// The part of the results that is shown and its order; and what the whole page is of, which filters them.
+    table: TableState<Looked>,
+}
+
+impl Looking {
+    fn at(&self) -> &Looked {
+        self.table.filter()
+    }
+
+    /// Looks at what `change` makes of it, from the first page of the results.
+    fn look(&mut self, change: impl FnOnce(&mut Looked)) {
+        let mut looked = self.at().clone();
+        change(&mut looked);
+        self.table.set_filter(looked);
+    }
 }
 
 /// What each request loads.
@@ -116,9 +145,103 @@ pub struct Found {
     steps: Vec<Summary>,
     sum: Summary,
     incidents: Vec<Incident>,
-    results: Vec<StoredResult>,
+    results: TableData<Row>,
     /// What there is to say of what expires soon.
     warning: Option<String>,
+}
+
+/// A result as the table shows it.
+#[derive(Clone, Serialize)]
+pub struct Row {
+    id: i64,
+    time: String,
+    result: &'static str,
+    /// The class of the result in `antilia.css`.
+    class: &'static str,
+    response: String,
+    status: String,
+    reason: String,
+}
+
+impl Keyed for Row {
+    type Key = i64;
+
+    fn key(&self) -> i64 {
+        self.id
+    }
+}
+
+impl From<StoredResult> for Row {
+    fn from(result: StoredResult) -> Self {
+        let (class, word) = outcome(&result);
+        Self {
+            id: result.id,
+            time: time(result.checked_at),
+            result: word,
+            class,
+            response: result
+                .millis
+                .map(|millis| chart::duration(millis.into()))
+                .unwrap_or_default(),
+            status: result.status.map(|status| status.to_string()).unwrap_or_default(),
+            reason: result.reason.unwrap_or_default(),
+        }
+    }
+}
+
+/// The results of the period, as the table asks for them.
+struct Results;
+
+impl Results {
+    async fn wanted(looked: &Looked, cx: &PageContext<'_>) -> Result<(Store, Wanted)> {
+        let store = store(cx.extension())?;
+        let monitor = store.monitor(looked.id).await.map_err(database)?;
+        let monitor = monitor.ok_or_else(no_monitor)?;
+        let (from, to, ..) = looked.period.span(&monitor, now());
+        let wanted = Wanted {
+            monitor: looked.id,
+            from,
+            to,
+            failures_only: looked.failures_only,
+        };
+        Ok((store, wanted))
+    }
+}
+
+impl DataProvider for Results {
+    type Row = Row;
+    type Filter = Looked;
+
+    async fn count(&self, looked: &Looked, cx: &PageContext<'_>) -> Result<u64> {
+        let (store, wanted) = Self::wanted(looked, cx).await?;
+        store.count_results(wanted).await.map_err(database)
+    }
+
+    async fn rows(&self, query: &Query<'_, Looked>, cx: &PageContext<'_>) -> Result<Vec<Row>> {
+        let sort = query.sort.map(|sort| (sort.key.as_str(), sort.order));
+        let order = match sort {
+            Some(("time", SortOrder::Ascending)) => ResultOrder::OldestFirst,
+            Some(("response", SortOrder::Ascending)) => ResultOrder::FastestFirst,
+            Some(("response", SortOrder::Descending)) => ResultOrder::SlowestFirst,
+            _ => ResultOrder::NewestFirst,
+        };
+        let (store, wanted) = Self::wanted(query.filter, cx).await?;
+        let found = store.results(wanted, order, query.count, query.first).await;
+        Ok(found.map_err(database)?.into_iter().map(Row::from).collect())
+    }
+
+    async fn row(&self, id: &i64, cx: &PageContext<'_>) -> Result<Option<Row>> {
+        let found = store(cx.extension())?.result(*id).await;
+        Ok(found.map_err(database)?.map(Row::from))
+    }
+}
+
+fn reading() -> Reading {
+    Reading::new().per_page(PER_PAGE).sortable(["time", "response"])
+}
+
+fn no_monitor() -> Error {
+    Error::new(ErrorKind::NotFound, "there is no such monitor")
 }
 
 type Shown = Loaded<Looking, Found>;
@@ -135,28 +258,41 @@ impl DataPage for MonitorPage {
 
     async fn init(params: Id, _cx: &PageContext<'_>) -> Result<Looking> {
         Ok(Looking {
-            id: params.id,
-            period: Period::Day,
-            failures_only: false,
-            results: RESULTS,
+            table: TableState::new(Looked {
+                id: params.id,
+                period: Period::Day,
+                failures_only: false,
+            }),
         })
     }
 
     async fn load(looking: &Looking, cx: &PageContext<'_>) -> Result<Found> {
-        find(
-            &store(cx.extension())?,
-            &plugins(cx.extension::<Checker>())?,
-            looking,
-            now(),
-        )
-        .await
-        .map_err(database)?
-        .ok_or_else(|| Error::new(ErrorKind::NotFound, "there is no such monitor"))
+        let results = reading().load(&Results, &looking.table, cx).await?;
+        let plugins = plugins(cx.extension::<Checker>())?;
+        find(&store(cx.extension())?, &plugins, looking.at(), results, now())
+            .await
+            .map_err(database)?
+            .ok_or_else(no_monitor)
     }
 
     fn build(_page: &Shown) -> Box<dyn Component<Shown>> {
         use monitor_view::live;
 
+        let table = AntiliaTable::new(InState(lens!(Looking => table)), |page: &Shown| &page.data().results)
+            .columns(live::some::Table {
+                time: Column::new(fields!(Row: time)).header("results-time").sortable("time"),
+                result: Column::new(fields!(Row: result, class)).header("results-result"),
+                response: Column::new(fields!(Row: response))
+                    .header("results-response")
+                    .sortable("response"),
+                status: Column::new(fields!(Row: status)).header("results-status"),
+                reason: Column::new(fields!(Row: reason)).header("results-reason"),
+            })
+            .json_rows(JsonRows::new(reading(), Results))
+            // Their widths would be fixed in pixels, that of a long reason too.
+            .resizable_columns(None)
+            .rows_per_page(PER_PAGE_CHOICES)
+            .navigation(Place::Top);
         Box::new(MonitorView {
             layout: admin_layout(),
             live: Container::new(monitor_view::Live {
@@ -167,7 +303,7 @@ impl DataPage for MonitorPage {
                     " ",
                 ),
                 edit: PageLink::to::<MonitorFormPage>(|page: &Shown| MonitorFormParams {
-                    id: Some(page.id),
+                    id: Some(page.at().id),
                     kind: None,
                 }),
                 address: Label::new(|page: &Shown| page.data().monitor.address.clone()),
@@ -178,15 +314,14 @@ impl DataPage for MonitorPage {
                     |_: &Shown| (0..Period::ALL.len()).collect::<Vec<_>>(),
                     |n: usize| live::Periods {
                         choose: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                            page.period = Period::ALL[n];
-                            page.results = RESULTS;
+                            page.look(|looked| looked.period = Period::ALL[n]);
                             cx.add(&LIVE);
                         })
                         .with_children(live::periods::Choose {
                             period: Label::new(move |_: &Shown| Period::ALL[n].name()),
                         })
                         .set_attribute("aria-current", move |page: &Shown| {
-                            (page.period == Period::ALL[n]).then_some("true")
+                            (page.at().period == Period::ALL[n]).then_some("true")
                         }),
                     },
                 ),
@@ -199,11 +334,14 @@ impl DataPage for MonitorPage {
                 }),
                 chart: TrustedLabel::new(|page: &Shown| {
                     let interval = i64::from(page.data().monitor.interval_s) * 1000;
+                    let period = page.at().period;
                     // A step and a half, so that a check a little late does not break the line.
-                    let apart = page.period.step(interval).max(interval).saturating_mul(3) / 2;
-                    chart::response_times(&page.data().steps, apart, page.period.labels())
+                    let apart = period.step(interval).max(interval).saturating_mul(3) / 2;
+                    chart::response_times(&page.data().steps, apart, period.labels())
                 })
-                .set_attribute("aria-label", |page: &Shown| described(page.period, &page.data().sum)),
+                .set_attribute("aria-label", |page: &Shown| {
+                    described(page.at().period, &page.data().sum)
+                }),
                 no_incidents: Container::empty().visible_when(|page: &Shown| page.data().incidents.is_empty()),
                 incidents: ListView::new(
                     |page: &Shown| {
@@ -235,13 +373,12 @@ impl DataPage for MonitorPage {
                     },
                 ),
                 only_failures: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                    page.failures_only = !page.failures_only;
-                    page.results = RESULTS;
+                    page.look(|looked| looked.failures_only = !looked.failures_only);
                     cx.add(&LIVE);
                 })
                 .with_children(live::OnlyFailures {
                     which: Label::new(|page: &Shown| {
-                        if page.failures_only {
+                        if page.at().failures_only {
                             "Show all the results"
                         } else {
                             "Show the failures alone"
@@ -249,61 +386,21 @@ impl DataPage for MonitorPage {
                     }),
                 }),
                 kept: Label::new(|_: &Shown| format!("Each result is kept for {} days.", Keep::default().results))
-                    .visible_when(|page: &Shown| !matches!(page.period, Period::Day | Period::Week)),
+                    .visible_when(|page: &Shown| !matches!(page.at().period, Period::Day | Period::Week)),
                 no_results: Label::new(|page: &Shown| {
-                    if page.failures_only {
+                    if page.at().failures_only {
                         "No check failed in this time."
                     } else {
                         "Nothing was checked in this time."
                     }
                 })
-                .visible_when(|page: &Shown| page.data().results.is_empty()),
-                table: Container::new(live::Table {
-                    results: ListView::new(
-                        |page: &Shown| (0..page.data().results.len()).collect::<Vec<_>>(),
-                        |n: usize| live::table::Results {
-                            time: Label::new(move |page: &Shown| {
-                                result(page, n)
-                                    .map(|result| time(result.checked_at))
-                                    .unwrap_or_default()
-                            }),
-                            result: Label::new(move |page: &Shown| result(page, n).map(outcome).unwrap_or_default().1)
-                                .set_attribute("class", move |page: &Shown| {
-                                    result(page, n).map(outcome).unwrap_or_default().0
-                                }),
-                            response: Label::new(move |page: &Shown| {
-                                result(page, n)
-                                    .and_then(|result| result.millis)
-                                    .map(|millis| chart::duration(millis.into()))
-                                    .unwrap_or_default()
-                            }),
-                            status: Label::new(move |page: &Shown| {
-                                result(page, n)
-                                    .and_then(|result| result.status)
-                                    .map(|status| status.to_string())
-                                    .unwrap_or_default()
-                            }),
-                            reason: Label::new(move |page: &Shown| {
-                                result(page, n)
-                                    .and_then(|result| result.reason.clone())
-                                    .unwrap_or_default()
-                            }),
-                        },
-                    ),
-                })
-                .visible_when(|page: &Shown| !page.data().results.is_empty()),
-                more: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                    page.results = page.results.saturating_add(RESULTS).min(MOST_RESULTS);
-                    cx.add(&LIVE);
-                })
-                .visible_when(|page: &Shown| {
-                    page.results < MOST_RESULTS && page.data().results.len() >= page.results as usize
-                }),
+                .visible_when(|page: &Shown| page.data().results.count() == 0),
+                some: Container::new(live::Some { table }).visible_when(|page: &Shown| page.data().results.count() > 0),
             })
             .on_topic(
                 CHANGED,
                 |page: &mut Shown, cx: &mut EventContext<'_>, changes: Changes| {
-                    if changes.all || changes.monitors.contains(&page.id) {
+                    if changes.all || changes.monitors.contains(&page.at().id) {
                         cx.add(&LIVE);
                     } else {
                         cx.keep_page();
@@ -316,15 +413,19 @@ impl DataPage for MonitorPage {
 }
 
 /// What the page shows of `looking` at `now`; `None` when there is no such monitor.
-async fn find(store: &Store, plugins: &Plugins, looking: &Looking, now: i64) -> Result<Option<Found>, sqlx::Error> {
-    let id = looking.id;
+async fn find(
+    store: &Store,
+    plugins: &Plugins,
+    looked: &Looked,
+    results: TableData<Row>,
+    now: i64,
+) -> Result<Option<Found>, sqlx::Error> {
+    let id = looked.id;
     let Some(monitor) = store.monitor(id).await? else {
         return Ok(None);
     };
-    let step = looking.period.step(i64::from(monitor.interval_s) * 1000);
-    let (from, count) = looking.period.since(step, now);
-    let to = now.saturating_add(1);
-    let (rows, sum) = match looking.period {
+    let (from, to, step, count) = looked.period.span(&monitor, now);
+    let (rows, sum) = match looked.period {
         Period::Day => store.steps(id, from, to, step).await?,
         Period::Week | Period::Month | Period::Quarter | Period::Year => {
             let span = if step < DAY { Span::Hour } else { Span::Day };
@@ -342,9 +443,7 @@ async fn find(store: &Store, plugins: &Plugins, looking: &Looking, now: i64) -> 
         steps: figures::last(&rows, step, count, now),
         sum,
         incidents: store.incidents_of(id, INCIDENTS).await?,
-        results: store
-            .results(id, from, to, looking.failures_only, looking.results.min(MOST_RESULTS))
-            .await?,
+        results,
         monitor,
     }))
 }
@@ -388,10 +487,6 @@ fn described(period: Period, sum: &Summary) -> String {
 
 fn incident(page: &Shown, id: i64) -> Option<&Incident> {
     page.data().incidents.iter().find(|incident| incident.id == id)
-}
-
-fn result(page: &Shown, n: usize) -> Option<&StoredResult> {
-    page.data().results.get(n)
 }
 
 /// How a check went: the class of its color, and the word for it.

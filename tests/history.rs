@@ -7,7 +7,7 @@ use std::time::Instant;
 use antilia_status::checks::CheckResult;
 use antilia_status::figures::Summary;
 use antilia_status::monitor::Monitor;
-use antilia_status::store::{Keep, MonitorState, Recorded, Span, Store};
+use antilia_status::store::{Keep, MonitorState, Recorded, ResultOrder, Span, Store, Wanted};
 use common::{monitor, store};
 
 const MINUTE: i64 = 60_000;
@@ -40,6 +40,15 @@ async fn count(store: &Store, table: &str) -> i64 {
         .fetch_one(store.pool())
         .await
         .unwrap()
+}
+
+fn wanted(monitor: i64, from: i64, to: i64, failures_only: bool) -> Wanted {
+    Wanted {
+        monitor,
+        from,
+        to,
+        failures_only,
+    }
 }
 
 #[tokio::test]
@@ -170,7 +179,10 @@ async fn results_are_read_by_period_and_up_to_a_limit() {
     keep(&store, &mail, CheckResult::down(START, "é".repeat(2000))).await;
 
     let times = async |from, until, limit| -> Vec<i64> {
-        let results = store.results(shop.id, from, until, false, limit).await.unwrap();
+        let results = store
+            .results(wanted(shop.id, from, until, false), ResultOrder::NewestFirst, limit, 0)
+            .await
+            .unwrap();
         results
             .iter()
             .map(|result| (result.checked_at - START) / MINUTE)
@@ -179,7 +191,21 @@ async fn results_are_read_by_period_and_up_to_a_limit() {
     assert_eq!(times(START + MINUTE, START + 4 * MINUTE, 10).await, [3, 2, 1]);
     assert_eq!(times(0, i64::MAX, 2).await, [4, 3]);
 
-    let failures = store.results(shop.id, 0, i64::MAX, true, 10).await.unwrap();
+    let slowest = store
+        .results(wanted(shop.id, 0, i64::MAX, false), ResultOrder::SlowestFirst, 2, 1)
+        .await
+        .unwrap();
+    let slowest: Vec<_> = slowest.iter().map(|result| result.millis).collect();
+    assert_eq!(slowest, [Some(103), Some(102)]);
+    let count = store
+        .count_results(wanted(shop.id, START + MINUTE, i64::MAX, false))
+        .await;
+    assert_eq!(count.unwrap(), 4);
+
+    let failures = store
+        .results(wanted(shop.id, 0, i64::MAX, true), ResultOrder::NewestFirst, 10, 0)
+        .await
+        .unwrap();
     assert_eq!(failures, []);
     let points = store.points(shop.id, START + MINUTE, START + 3 * MINUTE).await.unwrap();
     let points: Vec<_> = points.iter().map(|point| point.millis).collect();
@@ -190,7 +216,10 @@ async fn results_are_read_by_period_and_up_to_a_limit() {
     assert_eq!(of_shop, [Some(103), Some(104)]);
     assert!(!points[&mail.id][0].up);
 
-    let failed = &store.results(mail.id, 0, i64::MAX, true, 1).await.unwrap()[0];
+    let failed = &store
+        .results(wanted(mail.id, 0, i64::MAX, true), ResultOrder::NewestFirst, 1, 0)
+        .await
+        .unwrap()[0];
     assert_eq!(failed.reason, Some("é".repeat(500)));
 }
 
@@ -299,7 +328,10 @@ async fn a_year_of_300_monitors_stays_quick() {
     println!("the last 30 results of all: {:?}", started.elapsed());
 
     let started = Instant::now();
-    let results = store.results(ids[0], end - DAY, end, false, 2000).await.unwrap();
+    let results = store
+        .results(wanted(ids[0], end - DAY, end, false), ResultOrder::NewestFirst, 2000, 0)
+        .await
+        .unwrap();
     println!("a day of one: {:?}", started.elapsed());
     assert_eq!(results.len(), 1440);
 

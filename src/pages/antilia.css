@@ -54,6 +54,45 @@ input:not([type="checkbox"], [type="radio"]), select, textarea { max-width: 100%
 .none { color: var(--soft); fill: var(--none); }
 .planned { color: var(--planned); fill: var(--planned); }
 
+/* Bails' widgets, in the colors of this page. */
+:root {
+  --antilia-theme-primary: var(--sea);
+  --antilia-theme-primary-dark: var(--sea);
+  --antilia-theme-on-primary: var(--card);
+  --antilia-theme-accent: var(--sea);
+  --antilia-theme-accent-hover: var(--sea);
+  --antilia-theme-text: var(--ink);
+  --antilia-theme-muted: var(--soft);
+  --antilia-theme-surface: var(--card);
+  --antilia-theme-surface-alt: var(--card);
+  --antilia-theme-toolbar: var(--card);
+  --antilia-theme-hover: var(--paper);
+  --antilia-theme-highlight: var(--paper);
+  --antilia-theme-selected: var(--paper);
+  --antilia-theme-border: var(--line);
+  --antilia-theme-page: var(--paper);
+  --antilia-theme-color-scheme: light dark;
+}
+.table-of table.ant-data-table { width: 100%; background: var(--card); border: 1px solid var(--line); border-collapse: collapse; }
+.table-of table.ant-data-table > thead > tr > th { background: var(--card); color: var(--soft); font-weight: 400; font-size: .875rem; text-align: left; }
+.table-of table.ant-data-table :is(th, td) { padding: .5rem .75rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+/* A short word is not broken to make room for a longer cell. */
+.table-of table.ant-data-table :is(th, td.short), .table-of .button { overflow-wrap: normal; }
+.table-of td.figure { white-space: nowrap; }
+.row-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+@media (max-width: 45rem) {
+  /* A row is a card: what is long takes a line of its own. */
+  .table-of table.ant-data-table, .table-of table.ant-data-table > :is(thead, tbody), .table-of tr.navigation, .table-of tr.navigation > td { display: block; }
+  .table-of table.ant-data-table > thead > tr.ant-data-table-headers { display: flex; flex-wrap: wrap; }
+  .table-of table.ant-data-table > thead > tr.ant-data-table-headers > th { flex: 0 1 auto; border: 0; }
+  /* The headings are there to sort by. */
+  .table-of table.ant-data-table > thead > tr.ant-data-table-headers > th:not([aria-sort]) { display: none; }
+  .table-of .antilia-crud-search-text { max-width: 100%; box-sizing: border-box; }
+  .table-of table.ant-data-table > tbody > tr { display: flex; flex-wrap: wrap; gap: .25rem 1rem; padding: .75rem; border-top: 1px solid var(--line); }
+  .table-of table.ant-data-table > tbody > tr > td { padding: 0; border: 0; }
+  .table-of table.ant-data-table > tbody > tr > td.wide { flex-basis: 100%; }
+}
+
 /* The dashboard. */
 .watched { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .watched-row { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 10rem 5rem 8rem; gap: .25rem 1rem; align-items: center; }
@@ -93,15 +132,8 @@ summary.button::-webkit-details-marker { display: none; }
 .bails-feedback .bails-feedback-success { border-color: var(--up); }
 .bails-feedback .bails-feedback-warning { border-color: var(--partial); }
 .bails-feedback .bails-feedback-error { border-color: var(--down); }
-.monitors-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .75rem; margin-bottom: 1rem; }
-.monitors { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
-.monitors li { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; gap: .5rem 1rem; align-items: start; }
-.monitors p { margin: 0; }
-.monitors-what, .monitor-call code { overflow-wrap: anywhere; }
-.monitors-what .soft, .monitors-state .soft { display: block; }
+.monitor-call code { overflow-wrap: anywhere; }
 .monitors-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: start; }
-.monitors-actions details[open] { flex-basis: 100%; }
-.monitors-actions details p { padding-top: .5rem; max-width: 20rem; }
 .monitor-kinds { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 .monitor-call { max-width: 40rem; margin-bottom: 1rem; }
 .monitor-call h2 { font-size: 1.1rem; margin: 0; }
@@ -111,9 +143,6 @@ summary.button::-webkit-details-marker { display: none; }
 .monitor-form label { display: block; }
 .monitor-form input:not([type="checkbox"]), .monitor-form select { display: block; width: 100%; margin-top: .25rem; }
 .monitor-form small { color: var(--soft); }
-@media (max-width: 45rem) {
-  .monitors li { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* Maintenance */
 .maintenance-list { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
@@ -167,17 +196,8 @@ summary.button::-webkit-details-marker { display: none; }
 .past li { padding: .5rem 0; border-top: 1px solid var(--line); }
 .one-monitor .reason { overflow-wrap: anywhere; }
 .past .reason { display: block; }
-.one-monitor table { width: 100%; border-collapse: collapse; }
-.one-monitor th { text-align: left; color: var(--soft); font-weight: 400; font-size: .875rem; }
-.one-monitor th, .one-monitor td { padding: .375rem .75rem .375rem 0; border-top: 1px solid var(--line); vertical-align: top; }
-.one-monitor td:not(.reason) { white-space: nowrap; }
 @media (max-width: 40rem) {
   .times-labels span:nth-child(even) { visibility: hidden; }
-  /* A result on two lines: its reason below. */
-  .one-monitor thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .one-monitor tr { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); padding: .375rem 0; }
-  .one-monitor td { border: 0; padding: 0 .75rem 0 0; }
-  .one-monitor td.reason { flex-basis: 100%; }
 }
 /* The incidents: their list, the page of one, and their forms. */
 .incident-messages { list-style: none; margin: 0 0 1rem; padding: 0; color: var(--down); }
@@ -194,7 +214,7 @@ summary.button::-webkit-details-marker { display: none; }
 .incident-facts { overflow-wrap: anywhere; }
 .incident-facts dt { color: var(--soft); }
 .incident-facts dd { margin: 0 0 .75rem; }
-.incident-actions, .incident-pages { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0 0 1rem; }
+.incident-actions { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0 0 1rem; }
 /* Signing in, and the account. */
 .login { max-width: 24rem; margin: 0 auto; }
 main:not(.public) .login { margin: 1.5rem 0 0; }
