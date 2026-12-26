@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use antilia_status::bell::Bell;
@@ -215,6 +217,41 @@ async fn another_name_leaves_a_job_its_time() {
     job.interval_s = 7200;
     assert!(store.save_monitor(&job).await.unwrap());
     assert_eq!(state(&store, job.id).await.0, 0);
+}
+
+/// What a test logs.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_report_that_cannot_be_kept_is_asked_for_again_and_its_key_not_logged() {
+    let site = Site::new().await;
+    let (_, key) = job(&site.store).await;
+    let log = Log::default();
+    let writer = log.clone();
+    let logged = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logged = tracing::subscriber::set_default(logged);
+    site.store.pool().close().await;
+
+    let answer = site.visitor().fetch_url(reports::path(&key)).await;
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("a report was not taken"), "{log}");
+    assert!(!log.contains(&key), "{log}");
 }
 
 #[tokio::test]

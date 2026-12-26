@@ -19,7 +19,7 @@ program as it starts, with its name.
 | `ANTILIA_PROXIES` | this machine, when it listens there alone | The IP addresses of the proxy, separated by commas. A network stands for its addresses, at most 256: `172.30.0.0/28`. |
 | `ANTILIA_ALLOWED_NETWORKS` | none | The private networks and addresses the checks and the webhooks may reach, separated by commas: `10.0.0.0/8, fd00::/8, 127.0.0.1`. |
 | `ANTILIA_SECRET` | drawn at the first start, and kept in the data folder | 64 hexadecimal digits that sign the cookies, as `openssl rand -hex 32` draws them. Another one signs everybody out. |
-| `ANTILIA_LOG` | `info` | What is logged: `error`, `warn`, `info` or `debug`. |
+| `ANTILIA_LOG` | `info` | What is logged: `error`, `warn`, `info` or `debug`. With `debug` the log holds the addresses that failed, also the secret ones the jobs call: keep it to yourself. |
 
 - Name in `ANTILIA_PROXIES` nothing but the proxy. What it says about where a request came from is believed, and who tries
   passwords is told apart by it.
@@ -77,6 +77,32 @@ status.example.com {
 
 Caddy writes `X-Forwarded-Proto` and `X-Forwarded-For` itself. `Forwarded`, which it would pass on as the browser sent it,
 is taken out; another proxy must do the same.
+
+### The requests of one address
+
+Whoever asks for a page of the administrator without being signed in has a session kept for 30 minutes, in `sessions.db`.
+The program does not count the requests of an address: the proxy must limit them, or somebody who sends thousands a
+second fills that file. It grows to 512 MiB at most. Then nobody signs in until the old sessions are removed, while the
+checks and the alerts, which have a file of their own, go on.
+
+nginx has such a limit built in. With this one, each address gets 10 requests a second, and 50 at once:
+
+```nginx
+limit_req_zone $binary_remote_addr zone=status:10m rate=10r/s;
+
+server {
+    # … the certificate, the name and the proxy's headers
+    location / {
+        limit_req zone=status burst=50 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:3000;
+    }
+}
+```
+
+Caddy has none of its own: build it with a module that limits requests, such as
+[caddy-ratelimit](https://github.com/mholt/caddy-ratelimit), or limit them in the firewall. An address that calls for
+many jobs, or an office behind one address, may need more.
 
 ## Docker
 

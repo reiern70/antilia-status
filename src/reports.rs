@@ -3,7 +3,7 @@
 //! A report is a good result. The scheduler takes such a monitor when its report is due, and [`late`] says whether it is
 //! late, which is a failed one; nothing is asked.
 //!
-//! The key in the address is a secret, so no error and no log here has it.
+//! The key in the address is a secret, so no error and no log here has it, but for Bails' at the level `debug`.
 
 use std::time::Duration;
 
@@ -63,8 +63,8 @@ impl Resource for ReportAddress {
         // In a task of its own, which goes on when the job hangs up without waiting for the answer.
         let known = tokio::spawn(async move { receive(&store, &bell, &params.key).await })
             .await
-            .map_err(|error| Error::internal("a report was not taken", error))?
-            .map_err(pages::database)?;
+            .map_err(|error| not_taken(&error))?
+            .map_err(|error| not_taken(&error))?;
         if !known {
             return Err(Error::new(ErrorKind::NotFound, "no job reports here"));
         }
@@ -73,6 +73,13 @@ impl Resource for ReportAddress {
         }
         Ok(Answer::text("OK\n"))
     }
+}
+
+/// Logs why a report was not taken, and tells the job to try again. Bails logs an internal error with the path of the
+/// request, which holds the key; this one it logs so at the level `debug` alone.
+fn not_taken(error: &dyn std::error::Error) -> Error {
+    tracing::error!("a report was not taken: {error}");
+    Error::new(ErrorKind::Unavailable, "the report was not taken")
 }
 
 async fn skip_body(cx: &ResourceContext<'_>) -> Result<()> {
