@@ -3,14 +3,15 @@
 use bails::form::{Length, Range, ValidationError};
 use bails::{
     BoxFuture, Button, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext, FeedbackPanel, Form,
-    InState, Label, Link, ListView, Loaded, PageContext, PageLink, PasswordField, Result, TextField, lens, template,
+    Handle, InState, Label, Link, ListView, Loaded, PageContext, PageLink, PasswordField, Result, TextField, lens,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::alerts::email::{self, MailServer, Security};
 use crate::alerts::queue::{send_now, test_alert};
 use crate::alerts::{Channel, ChannelKind};
-use crate::bell::Bell;
+use crate::bell::{Bell, CHANGED, Changes};
 use crate::checks::Checker;
 use crate::incidents::IncidentEvent;
 use crate::monitor::Unreadable;
@@ -20,6 +21,9 @@ use crate::store::Delivery;
 
 /// How many of the last alerts are shown.
 const LAST_ALERTS: u32 = 20;
+
+/// The part of the page that changes by itself.
+const LAST: Handle = Handle::new();
 
 #[template("alerts.html")]
 struct AlertsView;
@@ -164,33 +168,44 @@ impl DataPage for AlertsPage {
                 kept: Container::empty().visible_when(|page: &Shown| page.data().has_password),
                 save: Button::new_async(save),
             }),
-            quiet: Container::empty().visible_when(|page: &Shown| page.data().deliveries.is_empty()),
-            deliveries: ListView::new(
-                |page: &Shown| {
-                    page.data()
-                        .deliveries
-                        .iter()
-                        .map(|delivery| delivery.id)
-                        .collect::<Vec<_>>()
-                },
-                |id: i64| alerts_view::Deliveries {
-                    about: Label::new(move |page: &Shown| {
-                        delivery(page, id).map(|told| told.about.clone()).unwrap_or_default()
-                    }),
-                    event: Label::new(move |page: &Shown| {
-                        delivery(page, id)
-                            .map(|told| match told.event {
-                                IncidentEvent::Opened => "opened",
-                                IncidentEvent::Closed => "closed",
-                            })
-                            .unwrap_or_default()
-                    }),
-                    channel: Label::new(move |page: &Shown| {
-                        delivery(page, id).map(|told| told.channel.clone()).unwrap_or_default()
-                    }),
-                    outcome: Label::new(move |page: &Shown| delivery(page, id).map(outcome).unwrap_or_default()),
-                },
-            ),
+            last: Container::new(alerts_view::Last {
+                quiet: Container::empty().visible_when(|page: &Shown| page.data().deliveries.is_empty()),
+                deliveries: ListView::new(
+                    |page: &Shown| {
+                        page.data()
+                            .deliveries
+                            .iter()
+                            .map(|delivery| delivery.id)
+                            .collect::<Vec<_>>()
+                    },
+                    |id: i64| alerts_view::last::Deliveries {
+                        about: Label::new(move |page: &Shown| {
+                            delivery(page, id).map(|told| told.about.clone()).unwrap_or_default()
+                        }),
+                        event: Label::new(move |page: &Shown| {
+                            delivery(page, id)
+                                .map(|told| match told.event {
+                                    IncidentEvent::Opened => "opened",
+                                    IncidentEvent::Closed => "closed",
+                                })
+                                .unwrap_or_default()
+                        }),
+                        channel: Label::new(move |page: &Shown| {
+                            delivery(page, id).map(|told| told.channel.clone()).unwrap_or_default()
+                        }),
+                        outcome: Label::new(move |page: &Shown| delivery(page, id).map(outcome).unwrap_or_default()),
+                    },
+                ),
+            })
+            .on_topic(CHANGED, |_: &mut Shown, cx, changes: Changes| {
+                // Not the forms: what is being written in them is not known here.
+                if changes.all {
+                    cx.add(&LAST);
+                } else {
+                    cx.keep_page();
+                }
+            })
+            .handle(LAST),
         })
     }
 }

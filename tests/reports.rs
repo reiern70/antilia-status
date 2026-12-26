@@ -2,10 +2,17 @@
 
 mod common;
 
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use antilia_status::bell::Bell;
+use antilia_status::checks::Checker;
+use antilia_status::maintenance::{Maintenance, Repeats};
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::now;
 use antilia_status::reports::{self, ReportAddress};
+use antilia_status::scheduler;
 use antilia_status::store::{Recorded, Store};
 use common::{Site, monitor, store};
 use http::{Method, StatusCode};
@@ -107,8 +114,144 @@ async fn a_job_has_a_whole_interval_and_is_late_after_it() {
         failed.reason.as_deref(),
         Some("The job did not report in time. It has never reported.")
     );
-    // Each interval without a report is one more failure.
-    assert_eq!(state(&store, job.id).await.0, failed.checked_at + HOUR);
+    // It is due until the failure is kept: a stop before that has it found again.
+    assert_eq!(state(&store, job.id).await.0, 1);
+    assert!(reports::late(&store, &job).await.unwrap().is_some());
+}
+
+/// Has the scheduler look at the late `job`, and gives when it looks again.
+async fn looked_at(store: &Store, job: &Monitor) -> i64 {
+    set(
+        store,
+        job.id,
+        "UPDATE monitor_state SET next_check_at = 1 WHERE monitor_id = ?",
+    )
+    .await;
+    let bell = Bell::default();
+    let scheduler = tokio::spawn(scheduler::check_monitors(store.clone(), Checker::default(), bell));
+    let looked = async {
+        while state(store, job.id).await.0 == 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), looked).await.unwrap();
+    scheduler.abort();
+    state(store, job.id).await.0
+}
+
+async fn open_incidents(store: &Store) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM incident WHERE closed_at IS NULL")
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn each_interval_without_a_report_is_one_more_failure() {
+    let (store, _folder) = store().await;
+    let (job, _) = job(&store).await;
+    let before = now();
+    let next = looked_at(&store, &job).await;
+    assert!((before + HOUR..=now() + HOUR).contains(&next));
+    assert_eq!(result(&store, job.id).await.1, 1);
+}
+
+#[tokio::test]
+async fn a_job_late_during_maintenance_is_looked_at_again_when_that_ends() {
+    let (store, _folder) = store().await;
+    let (job, _) = job(&store).await;
+    let ends_at = now() + 60_000;
+    let backup = Maintenance {
+        id: 0,
+        title: "Backup".into(),
+        starts_at: now() - 60_000,
+        ends_at,
+        repeats: Repeats::Daily,
+        zone: "UTC".into(),
+    };
+    let id = store.save_maintenance(&backup, &[job.id]).await.unwrap().unwrap();
+    assert_eq!(looked_at(&store, &job).await, ends_at);
+    assert_eq!(open_incidents(&store).await, 0);
+
+    // As if it were over.
+    store.delete_maintenance(id).await.unwrap();
+    looked_at(&store, &job).await;
+    assert_eq!(open_incidents(&store).await, 1);
+}
+
+#[tokio::test]
+async fn a_job_that_reported_since_it_was_found_late_is_not_late() {
+    let (store, _folder) = store().await;
+    let (job, _) = job(&store).await;
+    set(
+        &store,
+        job.id,
+        "UPDATE monitor_state SET next_check_at = 1 WHERE monitor_id = ?",
+    )
+    .await;
+    let late = reports::late(&store, &job).await.unwrap().unwrap();
+    assert!(store.job_reported(&job).await.unwrap().is_some());
+    let due_at = state(&store, job.id).await.0;
+    let recorded = store.record_and_plan(&job, &late, now() + HOUR).await.unwrap();
+    assert_eq!(recorded, Recorded::Stale);
+    assert_eq!(state(&store, job.id).await.0, due_at);
+}
+
+#[tokio::test]
+async fn another_name_leaves_a_job_its_time() {
+    let (store, _folder) = store().await;
+    let (mut job, _) = job(&store).await;
+    set(
+        &store,
+        job.id,
+        "UPDATE monitor_state SET next_check_at = 77 WHERE monitor_id = ?",
+    )
+    .await;
+    job.name = "Nightly backup".into();
+    job.public = true;
+    assert!(store.save_monitor(&job).await.unwrap());
+    assert_eq!(state(&store, job.id).await.0, 77);
+
+    // Another interval has it start anew.
+    let mut job = store.monitor(job.id).await.unwrap().unwrap();
+    job.interval_s = 7200;
+    assert!(store.save_monitor(&job).await.unwrap());
+    assert_eq!(state(&store, job.id).await.0, 0);
+}
+
+/// What a test logs.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_report_that_cannot_be_kept_is_asked_for_again_and_its_key_not_logged() {
+    let site = Site::new().await;
+    let (_, key) = job(&site.store).await;
+    let log = Log::default();
+    let writer = log.clone();
+    let logged = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logged = tracing::subscriber::set_default(logged);
+    site.store.pool().close().await;
+
+    let answer = site.visitor().fetch_url(reports::path(&key)).await;
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("a report was not taken"), "{log}");
+    assert!(!log.contains(&key), "{log}");
 }
 
 #[tokio::test]

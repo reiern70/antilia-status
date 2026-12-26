@@ -88,6 +88,8 @@ CREATE TABLE incident (
 -- The checks never open a second incident of a monitor.
 CREATE UNIQUE INDEX incident_open ON incident (monitor_id) WHERE closed_at IS NULL AND NOT by_hand;
 CREATE INDEX incident_by_time ON incident (opened_at);
+-- Also for the end of a monitor, which looks for its incidents.
+CREATE INDEX incident_of_monitor ON incident (monitor_id, opened_at);
 
 CREATE TABLE incident_note (
     id          INTEGER PRIMARY KEY,
@@ -125,6 +127,8 @@ CREATE TABLE delivery (
     UNIQUE (channel_id, incident_id, event)
 );
 
+-- For the end of an incident, which looks for its alerts.
+CREATE INDEX delivery_of_incident ON delivery (incident_id);
 CREATE INDEX delivery_waiting ON delivery (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
 
 CREATE TABLE maintenance (

@@ -3,6 +3,10 @@
 A webhook is an address of yours that Antilia Status calls when an incident opens and when it closes. Add one under
 Alerts, Webhooks, with a secret that both sides know. «Send a test» calls it at once and says what it answered.
 
+Each webhook that was told that an incident opened is told that it closed, with two exceptions: when you pause the
+monitor its incident closes, and when you delete the monitor its incidents go with it, and neither calls anyone. A
+program that keeps the open incidents must let you close one by hand.
+
 ## The request
 
 A `POST` with a body of JSON in UTF-8:

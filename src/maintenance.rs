@@ -3,6 +3,8 @@
 //! A repeated period begins and ends at the same time of the clock of its zone each day, week or month, also after that
 //! clock changed in spring or autumn. A month without the day has it on its last one.
 
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Datelike, Days, MappedLocalTime, Months, NaiveDateTime, Offset, TimeDelta, TimeZone};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -243,8 +245,9 @@ fn skipped(zone: Tz, time: NaiveDateTime) -> Option<i64> {
     Some(time.checked_sub_offset(offset)?.and_utc().timestamp_millis())
 }
 
-/// Whether the monitor `monitor_id` is in maintenance at `at`. `Store::record` asks it within its transaction.
-pub async fn is_on(read: &mut SqliteConnection, monitor_id: i64, at: i64) -> Result<bool, sqlx::Error> {
+/// When the maintenance of the monitor `monitor_id` that is on at `at` ends, the last to end when there are several;
+/// `None` when none is on. `Store::record` asks it within its transaction.
+pub async fn end_of(read: &mut SqliteConnection, monitor_id: i64, at: i64) -> Result<Option<i64>, sqlx::Error> {
     let begun: Vec<Maintenance> = sqlx::query_as(
         "SELECT maintenance.* FROM maintenance_monitor
          JOIN maintenance ON maintenance.id = maintenance_monitor.maintenance_id
@@ -254,7 +257,31 @@ pub async fn is_on(read: &mut SqliteConnection, monitor_id: i64, at: i64) -> Res
     .bind(at)
     .fetch_all(read)
     .await?;
-    Ok(begun.iter().any(|maintenance| maintenance.is_on(at)))
+    let periods = begun.iter().filter_map(|maintenance| maintenance.period_from(at));
+    Ok(periods
+        .filter(|period| period.is_on(at))
+        .map(|period| period.ends_at)
+        .max())
+}
+
+/// The monitors in maintenance at `at`.
+pub async fn monitors_in(read: &mut SqliteConnection, at: i64) -> Result<BTreeSet<i64>, sqlx::Error> {
+    #[derive(sqlx::FromRow)]
+    struct Begun {
+        monitor_id: i64,
+        #[sqlx(flatten)]
+        maintenance: Maintenance,
+    }
+    let begun: Vec<Begun> = sqlx::query_as(
+        "SELECT maintenance_monitor.monitor_id, maintenance.* FROM maintenance_monitor
+         JOIN maintenance ON maintenance.id = maintenance_monitor.maintenance_id
+         WHERE starts_at <= ?1 AND (repeats <> 'never' OR ends_at > ?1)",
+    )
+    .bind(at)
+    .fetch_all(read)
+    .await?;
+    let on = begun.into_iter().filter(|begun| begun.maintenance.is_on(at));
+    Ok(on.map(|begun| begun.monitor_id).collect())
 }
 
 #[cfg(test)]

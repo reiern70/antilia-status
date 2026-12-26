@@ -17,6 +17,7 @@ pub mod monitor;
 pub mod pages;
 pub mod reports;
 pub mod scheduler;
+pub mod state;
 pub mod store;
 
 use bails::form::FormTextsExt;
