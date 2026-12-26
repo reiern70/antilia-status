@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, skeleton]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Lines are enough for a backtrace; full debug information fills the runner's disk.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+# Every action is pinned by its commit, with its version beside it.
+jobs:
+  test:
+    name: Format, lints and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # A pull request reads the cache of its base; one of its own for each would push that out.
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo fmt --check
+      # Each of these runs though the one before it failed, so that one run tells all there is to correct.
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked --no-fail-fast
+        if: ${{ !cancelled() }}
+
+  minimum:
+    name: Build on the minimum Rust version
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the version from Cargo.toml
+        id: minimum
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: ${{ steps.minimum.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo check --all-targets --locked
