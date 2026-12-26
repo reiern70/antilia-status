@@ -2,12 +2,14 @@
 
 mod common;
 
+use antilia_status::bell::{CHANGED, Changes};
 use antilia_status::checks::CheckResult;
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::now;
 use antilia_status::pages::Id;
 use antilia_status::pages::monitor::MonitorPage;
 use antilia_status::store::Recorded;
+use bails::push::Push;
 use common::{Site, monitor};
 use http::StatusCode;
 
@@ -143,4 +145,39 @@ async fn another_monitor_is_left_out() {
     site.tester
         .assert_text("live:uptime", "100 %")
         .assert_not_contains("Refused.");
+}
+
+#[tokio::test]
+async fn an_open_page_shows_a_new_result_of_its_monitor_alone() {
+    let mut site = Site::new().await;
+    let shop = add(&site, "Shop", &[(5, Ok(10))]).await;
+    site.tester.start::<MonitorPage>(Id { id: shop.id }).await;
+    site.tester.connect().await;
+    let pusher = site.tester.app().pusher();
+    let tell = |monitor: i64| {
+        let changes = Changes {
+            monitors: [monitor].into(),
+            all: false,
+        };
+        pusher.send(CHANGED, Push::new().fire_of(CHANGED, &changes).unwrap())
+    };
+
+    let failed = CheckResult::down(now(), "Refused.");
+    site.store.record(&shop, &failed).await.unwrap();
+    tell(shop.id + 1);
+    site.tester.receive().await;
+    site.tester.assert_not_updated("live");
+
+    tell(shop.id);
+    site.tester.receive().await;
+    site.tester
+        .assert_updated("live")
+        .assert_text("live:state", "Down")
+        .assert_text(
+            "live:last",
+            &format!(
+                "Last checked {}: Refused.",
+                antilia_status::pages::time(failed.checked_at)
+            ),
+        );
 }
