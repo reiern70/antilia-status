@@ -192,14 +192,15 @@ interpreter: there a plugin is a static binary, or the image is built upon.
 
 ## Modules in WebAssembly
 
-The third way, behind the cargo feature `wasm`, which is off unless asked for. A module is a sandbox, which a program is
-not: it computes in a memory of its own and reaches nothing else. It gets no file, no environment, no clock and no
-random numbers. Its one way out is a function of the server that goes through `Net`, so the block on private addresses
-holds it. What it is trusted with is the settings of its own monitors, their secrets among them, which it can send to
-any address that `Net` allows.
+The third way, behind the cargo feature `wasm`, which is off unless asked for. A module computes in a memory of its own
+and reaches nothing else: it gets no file, no environment, no clock and no random numbers, on every system alike. Its one
+way out is a function of the server that goes through `Net`, so the block on private addresses holds it. That is the
+difference that remains: a program is kept from the server's files and memory, on Linux, but not from the network nor
+from private addresses. A module too is trusted with the settings of its own monitors, their secrets among them, which it
+can send to any address that `Net` allows.
 
 `Wasm::load` makes a plugin from the bytes of a module and an id. Which files of the folder it is given, and under which
-ids, is the loader's to say, and not written yet.
+ids, is the loader's to say. The loader, TCP, DNS and a way to the log are not there yet.
 
 ### What a module exports and imports
 
