@@ -80,7 +80,12 @@ async fn only_the_public_pages_open_without_a_login() {
     }
     let mut visitor = site.visitor();
     visitor.get("/").await;
-    visitor.assert_status(StatusCode::OK).assert_contains("<h1>Status</h1>");
+    visitor
+        .assert_status(StatusCode::OK)
+        .assert_contains("<h1>Status</h1>")
+        .assert_contains("href=\"/favicon.svg\"");
+    visitor.get("/favicon.svg").await;
+    visitor.assert_status(StatusCode::OK).assert_contains("<svg");
 }
 
 #[tokio::test]
