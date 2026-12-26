@@ -306,6 +306,7 @@ pub fn when(incident: &Incident) -> String {
 }
 
 /// How long it is from `from` to `to`, times of the database, in its two largest units: `1 h 5 min`.
+/// Its spaces are no-break ones, so that a line never ends inside it.
 pub fn lasted(from: i64, to: i64) -> String {
     let seconds = to.saturating_sub(from).max(0) / 1000;
     let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
@@ -316,12 +317,12 @@ pub fn lasted(from: i64, to: i64) -> String {
     } else if minutes > 0 {
         ((minutes, "min"), (seconds % 60, "s"))
     } else {
-        return format!("{seconds} s");
+        return format!("{seconds}\u{a0}s");
     };
     if small.0 == 0 {
-        format!("{} {}", large.0, large.1)
+        format!("{}\u{a0}{}", large.0, large.1)
     } else {
-        format!("{} {} {} {}", large.0, large.1, small.0, small.1)
+        format!("{}\u{a0}{}\u{a0}{}\u{a0}{}", large.0, large.1, small.0, small.1)
     }
 }
 
@@ -379,7 +380,7 @@ mod tests {
             (86_400, "1 d"),
             (100_000, "1 d 3 h"),
         ] {
-            assert_eq!(lasted(1_000, 1_000 + seconds * 1000), text);
+            assert_eq!(lasted(1_000, 1_000 + seconds * 1000), text.replace(' ', "\u{a0}"));
         }
         assert_eq!(lasted(i64::MIN, i64::MAX), lasted(0, i64::MAX));
     }

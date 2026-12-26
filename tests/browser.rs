@@ -135,6 +135,13 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     tab.wait_for_text(&by_path("list"), "02:00 – 04:00 (America/New_York)")
         .await;
 
+    // On a phone the notification lies over the top of the page, where the title may be.
+    tab.wait_for_text(&by_path("notifications"), "“New disks” was saved.")
+        .await;
+    tab.click(".antilia-notification-close").await;
+    tab.wait_for("document.querySelector('.antilia-notification-close') === null")
+        .await;
+
     // Another, deleted once the question in the dialog is answered.
     tab.fill(&by_path("form:title"), "A mistake").await;
     tab.choose(&by_path("form:starts"), &soon("05:00")).await;

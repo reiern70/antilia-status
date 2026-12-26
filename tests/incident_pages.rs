@@ -322,7 +322,7 @@ async fn the_list_has_the_open_ones_first_and_pages() {
     let mut expected = vec![old];
     expected.extend(closed.iter().rev().take(24));
     assert_eq!(keys(tester), expected);
-    tester.assert_contains("1970-01-01 00:00 UTC to 1970-01-01 01:05 UTC · 1 h 5 min");
+    tester.assert_contains("1970-01-01 00:00 UTC to 1970-01-01 01:05 UTC · 1\u{a0}h\u{a0}5\u{a0}min");
     act(tester, NEXT_PAGE_ACTION, None).await;
     assert_eq!(keys(tester), [closed[0]]);
 
