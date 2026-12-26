@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use url::Host;
 
-use crate::alerts::{Alert, Channel};
+use crate::alerts::{Alert, Channel, Subject};
+use crate::blind::Blind;
 use crate::incidents::IncidentEvent;
 use crate::monitor::Unreadable;
 use crate::pages::time;
@@ -220,14 +221,11 @@ fn message(server: &MailServer, channel: &Channel, alert: &Alert) -> Result<Mess
             IncidentEvent::Opened => "opened",
             IncidentEvent::Closed => "closed",
         };
-        let incident = &alert.incident;
-        format!(
-            "<{event}.{}.{}.{}@{}>",
-            incident.id,
-            incident.opened_at,
-            channel.id,
-            from.domain()
-        )
+        let (what, id, began_at) = match &alert.subject {
+            Subject::Incident(incident) => ("", incident.id, incident.opened_at),
+            Subject::Blind(blind) => ("blind-", blind.id, blind.began_at),
+        };
+        format!("<{what}{event}.{id}.{began_at}.{}@{}>", channel.id, from.domain())
     }));
     builder.body(body).map_err(|error| error.to_string())
 }
@@ -240,7 +238,10 @@ fn text(alert: &Alert) -> (String, String) {
             "This is a test. Alerts of Antilia Status arrive at this address.\n".into(),
         );
     }
-    let incident = &alert.incident;
+    let incident = match &alert.subject {
+        Subject::Incident(incident) => incident,
+        Subject::Blind(blind) => return blind_text(alert.monitor.as_deref().unwrap_or_default(), alert.event, blind),
+    };
     let monitor = alert.monitor.as_deref().filter(|_| !incident.by_hand);
     let name = one_line(monitor.unwrap_or(&incident.title), 120);
     let since = time(incident.opened_at);
@@ -271,6 +272,31 @@ fn text(alert: &Alert) -> (String, String) {
                     format!("The incident was closed: {name}\n\n{times}"),
                 )
             }
+        }
+    }
+}
+
+/// The subject and the body of an alert of `event` that tells of the monitor called `name`, which cannot be checked.
+fn blind_text(name: &str, event: IncidentEvent, blind: &Blind) -> (String, String) {
+    let name = one_line(name, 120);
+    let since = time(blind.began_at);
+    match event {
+        IncidentEvent::Opened => (
+            format!("Cannot be checked: {name}"),
+            format!(
+                "{name} cannot be checked since {since}. Nobody knows whether it works, and no other alert of it comes \
+                 until that is put right.\n\nReason: {}\n",
+                one_line(&blind.reason, 500)
+            ),
+        ),
+        IncidentEvent::Closed => {
+            let until = blind.ended_at.unwrap_or(blind.began_at);
+            let body = format!(
+                "{name} is checked again.\n\nIt could not be from {since} to {}, for {}.\n",
+                time(until),
+                lasted(until - blind.began_at)
+            );
+            (format!("Checked again: {name}"), body)
         }
     }
 }
@@ -313,7 +339,7 @@ mod tests {
     fn alert(event: IncidentEvent) -> Alert {
         Alert {
             event,
-            incident: Incident {
+            subject: Subject::Incident(Incident {
                 id: 7,
                 monitor_id: Some(1),
                 title: "The shop has a problem".into(),
@@ -322,7 +348,7 @@ mod tests {
                 public: false,
                 opened_at: 1_798_293_900_000,
                 closed_at: Some(1_798_293_900_000 + 125 * 60_000),
-            },
+            }),
             monitor: Some("Shop".into()),
             test: false,
             link: Some("https://status.example.com/admin/incidents/7".into()),
@@ -368,12 +394,47 @@ mod tests {
     #[test]
     fn an_incident_opened_by_hand_goes_by_its_title() {
         let mut alert = alert(IncidentEvent::Opened);
-        alert.incident.by_hand = true;
+        if let Subject::Incident(incident) = &mut alert.subject {
+            incident.by_hand = true;
+        }
         assert_eq!(text(&alert).0, "Incident: The shop has a problem");
         assert!(
             text(&alert)
                 .1
                 .starts_with("An incident was opened at 2026-12-26 14:05 UTC: The shop")
+        );
+    }
+
+    #[test]
+    fn an_email_tells_that_a_monitor_cannot_be_checked_and_is_again() {
+        let blind = |event| Alert {
+            subject: Subject::Blind(Blind {
+                id: 7,
+                monitor_id: 1,
+                reason: "The plugin “ping” is not there.".into(),
+                began_at: 1_798_293_900_000,
+                ended_at: Some(1_798_293_900_000 + 125 * 60_000),
+            }),
+            ..alert(event)
+        };
+        let (subject, body) = text(&blind(IncidentEvent::Opened));
+        assert_eq!(subject, "Cannot be checked: Shop");
+        assert!(
+            body.starts_with("Shop cannot be checked since 2026-12-26 14:05 UTC."),
+            "{body}"
+        );
+        assert!(
+            body.ends_with("\n\nReason: The plugin “ping” is not there.\n"),
+            "{body}"
+        );
+        let (subject, body) = text(&blind(IncidentEvent::Closed));
+        assert_eq!(subject, "Checked again: Shop");
+        assert!(body.ends_with("2026-12-26 16:10 UTC, for 2 h 5 min.\n"), "{body}");
+        // Another id than the incident of the same number has.
+        let email = written(&blind(IncidentEvent::Opened));
+        assert!(
+            email.contains("Message-ID: <blind-opened.7.1798293900000.3@example.com>"),
+            "{email}"
         );
     }
 

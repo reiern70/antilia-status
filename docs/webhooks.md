@@ -1,7 +1,8 @@
 # Receiving alerts by webhook
 
-A webhook is an address of yours that Antilia Status calls when an incident opens and when it closes. Add one under
-Alerts, Webhooks, with a secret that both sides know. «Send a test» calls it at once and says what it answered.
+A webhook is an address of yours that Antilia Status calls when an incident opens and when it closes, and when a monitor
+[cannot be checked](#a-monitor-that-cannot-be-checked). Add one under Alerts, Webhooks, with a secret that both sides
+know. «Send a test» calls it at once and says what it answered.
 
 Each webhook that was told that an incident opened is told that it closed, with two exceptions: when you pause the
 monitor its incident closes, and when you delete the monitor its incidents go with it, and neither calls anyone. A
@@ -34,14 +35,30 @@ A `POST` with a body of JSON in UTF-8:
 |---|---|
 | `version` | `1`. New fields may come without a new version, so ignore those you do not know. |
 | `id` | Names what is told. Each attempt to tell the same has the same. |
-| `event` | `incident.opened`, `incident.closed` or `test`. |
+| `event` | `incident.opened`, `incident.closed`, `monitor.cannot_check`, `monitor.checked_again` or `test`. |
 | `sent_at` | When this attempt was made. |
-| `incident` | The incident; `null` in a test. |
+| `incident` | The incident; `null` in a test, and when a monitor cannot be checked. |
 | `incident.reason` | Why the checks failed, or `null`. It may name what is private: do not publish it. |
 | `incident.by_hand` | Whether an administrator opened it, rather than the checks. |
 | `incident.closed_at` | `null` while it is open. |
 | `monitor` | The monitor; `null` in a test, and for an incident of no one monitor. |
-| `link` | The incident's page, which asks an administrator to sign in; `null` in a test. |
+| `link` | The page of the incident or of the monitor, which asks an administrator to sign in; `null` in a test. |
+
+### A monitor that cannot be checked
+
+The plugin of a monitor may be gone, or its settings may no longer fit it. That tells nothing of the service, so it is no
+incident. After as many such checks in a row as failures would open one, the event is `monitor.cannot_check`, and
+`monitor.checked_again` once a check could be made, whether it went well or not. `incident` is `null`, and the body has
+one more field, which it has for no other event:
+
+```json
+"cannot_check": {
+  "id": 5,
+  "reason": "The plugin “ping” is not there.",
+  "began_at": "2026-12-26T17:13:54Z",
+  "ended_at": null
+}
+```
 
 Every time is in UTC, as RFC 3339 writes it.
 

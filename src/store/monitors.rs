@@ -5,7 +5,7 @@ use sqlx::SqliteConnection;
 use crate::monitor::Monitor;
 use crate::state::State;
 use crate::store::Store;
-use crate::{incidents, now};
+use crate::{blind, incidents, now};
 
 /// A monitor with what its last check found, for a list.
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -170,6 +170,7 @@ impl Store {
         if changed {
             if paused {
                 incidents::monitor_paused(&mut write, id, now()).await?;
+                blind::monitor_paused(&mut write, id, now()).await?;
             }
             forget_last_result(&mut write, id).await?;
         }

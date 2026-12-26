@@ -198,9 +198,8 @@ impl<C: Check> Parts<C> {
                 self.bell.recorded(id, recorded);
             }
             Outcome::CannotCheck(reason) => {
-                if self.store.cannot_check(&monitor, &reason, next).await? {
-                    self.bell.result_of(id);
-                }
+                let recorded = self.store.cannot_check(&monitor, &reason, next).await?;
+                self.bell.recorded(id, recorded);
             }
         }
         Ok(())

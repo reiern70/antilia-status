@@ -11,7 +11,7 @@ use sqlx::SqliteConnection;
 use tokio::task::{Id, JoinSet};
 use tokio::time::sleep;
 
-use crate::alerts::{Alert, Channel, ChannelKind, email, webhook};
+use crate::alerts::{Alert, Channel, ChannelKind, Subject, email, webhook};
 use crate::bell::Bell;
 use crate::checks::Checker;
 use crate::incidents::{Incident, IncidentEvent};
@@ -37,16 +37,32 @@ const AFTER_AN_ERROR: Duration = Duration::from_secs(5);
 /// its transaction. That it closed is for the channels told that it opened: those that will be, and those that may have
 /// been by an attempt that failed.
 pub async fn add(write: &mut SqliteConnection, incident_id: i64, event: IncidentEvent) -> Result<u64, sqlx::Error> {
+    add_of(write, Some(incident_id), None, event).await
+}
+
+/// As [`add`], of a time in which a monitor could not be checked.
+pub async fn add_blind(write: &mut SqliteConnection, blind_id: i64, event: IncidentEvent) -> Result<u64, sqlx::Error> {
+    add_of(write, None, Some(blind_id), event).await
+}
+
+/// One of the two ids is given.
+async fn add_of(
+    write: &mut SqliteConnection,
+    incident_id: Option<i64>,
+    blind_id: Option<i64>,
+    event: IncidentEvent,
+) -> Result<u64, sqlx::Error> {
     let added = sqlx::query(
-        "INSERT INTO delivery (channel_id, incident_id, event, next_attempt_at)
-         SELECT id, ?1, ?2, ?3 FROM channel
-         WHERE enabled AND (?2 = 'opened' OR EXISTS (
+        "INSERT INTO delivery (channel_id, incident_id, blind_id, event, next_attempt_at)
+         SELECT id, ?1, ?2, ?3, ?4 FROM channel
+         WHERE enabled AND (?3 = 'opened' OR EXISTS (
              SELECT 1 FROM delivery o
-             WHERE o.channel_id = channel.id AND o.incident_id = ?1 AND o.event = 'opened'
+             WHERE o.channel_id = channel.id AND o.incident_id IS ?1 AND o.blind_id IS ?2 AND o.event = 'opened'
                AND (o.attempts > 0 OR o.next_attempt_at IS NOT NULL)))
          ON CONFLICT DO NOTHING",
     )
     .bind(incident_id)
+    .bind(blind_id)
     .bind(event)
     .bind(now())
     .execute(write)
@@ -56,12 +72,27 @@ pub async fn add(write: &mut SqliteConnection, incident_id: i64, event: Incident
 
 /// Gives up the alerts of the incident that wait, for the reason `why`.
 pub async fn give_up(write: &mut SqliteConnection, incident_id: i64, why: &str) -> Result<(), sqlx::Error> {
+    give_up_of(write, Some(incident_id), None, why).await
+}
+
+/// As [`give_up`], of a time in which a monitor could not be checked.
+pub async fn give_up_blind(write: &mut SqliteConnection, blind_id: i64, why: &str) -> Result<(), sqlx::Error> {
+    give_up_of(write, None, Some(blind_id), why).await
+}
+
+async fn give_up_of(
+    write: &mut SqliteConnection,
+    incident_id: Option<i64>,
+    blind_id: Option<i64>,
+    why: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE delivery SET next_attempt_at = NULL, last_error = ?
-         WHERE incident_id = ? AND next_attempt_at IS NOT NULL",
+         WHERE incident_id IS ? AND blind_id IS ? AND next_attempt_at IS NOT NULL",
     )
     .bind(why)
     .bind(incident_id)
+    .bind(blind_id)
     .execute(write)
     .await?;
     Ok(())
@@ -71,7 +102,7 @@ pub async fn give_up(write: &mut SqliteConnection, incident_id: i64, why: &str) 
 pub fn test_alert() -> Alert {
     Alert {
         event: IncidentEvent::Opened,
-        incident: Incident {
+        subject: Subject::Incident(Incident {
             id: 0,
             monitor_id: None,
             title: "Test".into(),
@@ -80,7 +111,7 @@ pub fn test_alert() -> Alert {
             public: false,
             opened_at: now(),
             closed_at: None,
-        },
+        }),
         monitor: None,
         test: true,
         link: None,
@@ -190,10 +221,10 @@ async fn try_attempt(store: &Store, checker: &Checker, origin: &str, waiting: Wa
     let Some(channel) = store.channel(waiting.channel_id).await? else {
         return Ok(());
     };
-    let Some(mut alert) = store.alert(waiting.incident_id, waiting.event).await? else {
+    let Some(mut alert) = store.alert(&waiting).await? else {
         return Ok(());
     };
-    alert.link = Some(format!("{origin}/admin/incidents/{}", waiting.incident_id));
+    alert.link = Some(format!("{origin}{}", alert.subject.path()));
     match send_now(store, checker, &channel, &alert).await {
         Ok(()) => {
             // Until this is recorded the alert would be sent again, so there is nothing better to do than to insist.

@@ -1,7 +1,8 @@
 //! The channels of the alerts and what waits to be sent. Issues #13 and #14.
 
 use crate::alerts::email::MailServer;
-use crate::alerts::{Alert, Channel, ChannelKind};
+use crate::alerts::{Alert, Channel, ChannelKind, Subject};
+use crate::blind::Blind;
 use crate::incidents::{Incident, IncidentEvent};
 use crate::now;
 use crate::store::Store;
@@ -18,7 +19,9 @@ const MAIL_PASSWORD: &str = "mail_password";
 pub struct Waiting {
     pub id: i64,
     pub channel_id: i64,
-    pub incident_id: i64,
+    /// What it tells of: one of the two.
+    pub incident_id: Option<i64>,
+    pub blind_id: Option<i64>,
     pub event: IncidentEvent,
     /// How many attempts began.
     pub attempts: i64,
@@ -33,6 +36,8 @@ pub struct Delivery {
     pub channel: String,
     /// The name of the monitor, or the title of an incident that is of none.
     pub about: String,
+    /// Whether it tells that the monitor cannot be checked, or is again, and not of an incident.
+    pub blind: bool,
     pub event: IncidentEvent,
     pub attempts: i64,
     pub next_attempt_at: Option<i64>,
@@ -162,15 +167,17 @@ impl Store {
     pub async fn first_deliveries(&self) -> Result<Vec<Waiting>, sqlx::Error> {
         // SQLite takes the other columns from the row that has the minimum.
         sqlx::query_as(
-            "SELECT d.id, d.channel_id, d.incident_id, d.event, d.attempts, min(d.next_attempt_at) AS next_attempt_at
+            "SELECT d.id, d.channel_id, d.incident_id, d.blind_id, d.event, d.attempts,
+                 min(d.next_attempt_at) AS next_attempt_at
              FROM delivery d JOIN channel c ON c.id = d.channel_id
              WHERE d.next_attempt_at IS NOT NULL AND c.enabled
                AND NOT (d.event = 'closed' AND EXISTS (
                    SELECT 1 FROM delivery o
-                   WHERE o.channel_id = d.channel_id AND o.incident_id = d.incident_id AND o.event = 'opened'
+                   WHERE o.channel_id = d.channel_id AND o.incident_id IS d.incident_id
+                     AND o.blind_id IS d.blind_id AND o.event = 'opened'
                      AND o.next_attempt_at IS NOT NULL))
              GROUP BY d.channel_id
-             ORDER BY 6, 1",
+             ORDER BY next_attempt_at, d.id",
         )
         .fetch_all(self.pool())
         .await
@@ -214,24 +221,36 @@ impl Store {
         Ok(())
     }
 
-    /// What an alert of `event` tells of the incident, without its link, which the queue adds.
-    pub async fn alert(&self, incident_id: i64, event: IncidentEvent) -> Result<Option<Alert>, sqlx::Error> {
+    /// What the alert `waiting` tells, without its link, which the queue adds. `None` when what it tells of is gone.
+    pub async fn alert(&self, waiting: &Waiting) -> Result<Option<Alert>, sqlx::Error> {
         #[derive(sqlx::FromRow)]
-        struct Told {
+        struct Told<T> {
             #[sqlx(flatten)]
-            incident: Incident,
+            subject: T,
             monitor: Option<String>,
         }
-        let told: Option<Told> = sqlx::query_as(
-            "SELECT i.*, m.name AS monitor FROM incident i LEFT JOIN monitor m ON m.id = i.monitor_id WHERE i.id = ?",
-        )
-        .bind(incident_id)
-        .fetch_optional(self.pool())
-        .await?;
-        Ok(told.map(|told| Alert {
-            event,
-            incident: told.incident,
-            monitor: told.monitor,
+        let told = if waiting.blind_id.is_some() {
+            let told: Option<Told<Blind>> = sqlx::query_as(
+                "SELECT b.*, m.name AS monitor FROM blind b JOIN monitor m ON m.id = b.monitor_id WHERE b.id = ?",
+            )
+            .bind(waiting.blind_id)
+            .fetch_optional(self.pool())
+            .await?;
+            told.map(|told| (Subject::Blind(told.subject), told.monitor))
+        } else {
+            let told: Option<Told<Incident>> = sqlx::query_as(
+                "SELECT i.*, m.name AS monitor
+                 FROM incident i LEFT JOIN monitor m ON m.id = i.monitor_id WHERE i.id = ?",
+            )
+            .bind(waiting.incident_id)
+            .fetch_optional(self.pool())
+            .await?;
+            told.map(|told| (Subject::Incident(told.subject), told.monitor))
+        };
+        Ok(told.map(|(subject, monitor)| Alert {
+            event: waiting.event,
+            subject,
+            monitor,
             test: false,
             link: None,
         }))
@@ -240,12 +259,13 @@ impl Store {
     /// The last `limit` alerts, the newest first.
     pub async fn last_deliveries(&self, limit: u32) -> Result<Vec<Delivery>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT d.id, c.name AS channel, coalesce(m.name, i.title) AS about, d.event, d.attempts, d.next_attempt_at,
-                 d.sent_at, d.last_error
+            "SELECT d.id, c.name AS channel, coalesce(m.name, i.title) AS about, d.blind_id IS NOT NULL AS blind,
+                 d.event, d.attempts, d.next_attempt_at, d.sent_at, d.last_error
              FROM delivery d
              JOIN channel c ON c.id = d.channel_id
-             JOIN incident i ON i.id = d.incident_id
-             LEFT JOIN monitor m ON m.id = i.monitor_id
+             LEFT JOIN incident i ON i.id = d.incident_id
+             LEFT JOIN blind b ON b.id = d.blind_id
+             LEFT JOIN monitor m ON m.id = coalesce(i.monitor_id, b.monitor_id)
              ORDER BY d.id DESC LIMIT ?",
         )
         .bind(limit)

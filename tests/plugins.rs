@@ -12,6 +12,7 @@ use antilia_status::pages::{Id, dashboard::DashboardPage};
 use antilia_status::plugins::settings::{Setting, Settings, Value};
 use antilia_status::plugins::{About, Asked, Outcome, Plugin, Plugins, Results, Starts, Wrong};
 use antilia_status::scheduler;
+use antilia_status::store::Recorded;
 use bails::BoxFuture;
 use common::{Site, monitor};
 
@@ -159,11 +160,17 @@ async fn a_monitor_without_its_plugin_is_seen_and_keeps_its_settings() {
     let Outcome::CannotCheck(reason) = dice().check(&kept).await else {
         panic!("there is no such plugin");
     };
-    assert!(site.store.cannot_check(&kept, &reason, 99).await.unwrap());
+    assert_eq!(
+        site.store.cannot_check(&kept, &reason, 99).await.unwrap(),
+        Recorded::Kept(None)
+    );
     // One that was changed meanwhile is another one's to tell.
     let mut older = kept.clone();
     older.revision -= 1;
-    assert!(!site.store.cannot_check(&older, "old", 77).await.unwrap());
+    assert_eq!(
+        site.store.cannot_check(&older, "old", 77).await.unwrap(),
+        Recorded::Stale
+    );
     let known = site.store.state(id).await.unwrap().unwrap();
     assert_eq!((known.next_check_at, known.cannot_check_in_row), (99, 1));
 

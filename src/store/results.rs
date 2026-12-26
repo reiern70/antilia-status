@@ -18,7 +18,7 @@ use crate::figures::{DAY, HOUR, Summary, p95};
 use crate::incidents::{self, IncidentEvent};
 use crate::monitor::Monitor;
 use crate::store::Store;
-use crate::{maintenance, now};
+use crate::{blind, maintenance, now};
 
 /// The longest reason kept, in characters: part of it may come from the service.
 const LONGEST_REASON: usize = 500;
@@ -32,7 +32,8 @@ pub enum Recorded {
     /// Nothing was kept: the monitor was changed, paused or deleted while it was checked, or has a newer result, as
     /// when a job reports while the scheduler records it as late.
     Stale,
-    /// It was kept, and an incident opened or closed, if any did.
+    /// It was kept, and what began or ended with it, if anything: an incident, or that the monitor cannot be checked.
+    /// There may be alerts to send then.
     Kept(Option<IncidentEvent>),
 }
 
@@ -251,31 +252,44 @@ impl Store {
         } else {
             incidents::follow(&mut write, monitor, result, failures_in_row).await?
         };
+        let seen = blind::checked(&mut write, monitor.id, result.checked_at).await?;
         write.commit().await?;
-        Ok(Recorded::Kept(event))
+        Ok(Recorded::Kept(event.or(seen)))
     }
 
     /// Keeps that a check of `monitor` could not be made, for `reason`, and plans the next one at `next`. It is no
-    /// result: the last one, the failures in a row and an incident stay as they are. `false`, and nothing written, when
-    /// the monitor was changed, paused or deleted meanwhile.
-    pub async fn cannot_check(&self, monitor: &Monitor, reason: &str, next: i64) -> Result<bool, sqlx::Error> {
+    /// result: the last one, the failures in a row and an incident stay as they are. `blind::follow` writes the alerts
+    /// once it was so often enough in a row, which a planned maintenance does not count; after one it is tried again at
+    /// once.
+    pub async fn cannot_check(&self, monitor: &Monitor, reason: &str, next: i64) -> Result<Recorded, sqlx::Error> {
         let mut reason = reason.to_owned();
         shorten(&mut reason);
         let mut write = self.write().await?;
-        let kept = sqlx::query(
-            "UPDATE monitor_state SET cannot_check = ?1, cannot_check_in_row = cannot_check_in_row + 1,
-                 next_check_at = ?2
-             WHERE monitor_id = (SELECT id FROM monitor WHERE id = ?3 AND revision = ?4 AND NOT paused)",
+        let now = now();
+        let maintenance_ends = maintenance::end_of(&mut write, monitor.id, now).await?;
+        let in_row: Option<u32> = sqlx::query_scalar(
+            "UPDATE monitor_state SET cannot_check = ?1, cannot_check_in_row = cannot_check_in_row + ?2,
+                 next_check_at = ?3
+             WHERE monitor_id = (SELECT id FROM monitor WHERE id = ?4 AND revision = ?5 AND NOT paused)
+             RETURNING cannot_check_in_row",
         )
-        .bind(reason)
-        .bind(next)
+        .bind(&reason)
+        .bind(maintenance_ends.is_none())
+        .bind(maintenance_ends.map_or(next, |end| next.min(end)))
         .bind(monitor.id)
         .bind(monitor.revision)
-        .execute(&mut *write)
-        .await?
-        .rows_affected();
+        .fetch_optional(&mut *write)
+        .await?;
+        let Some(in_row) = in_row else {
+            return Ok(Recorded::Stale);
+        };
+        let event = if maintenance_ends.is_some() {
+            None
+        } else {
+            blind::follow(&mut write, monitor, &reason, in_row, now).await?
+        };
         write.commit().await?;
-        Ok(kept > 0)
+        Ok(Recorded::Kept(event))
     }
 
     /// What is known of `monitor` now, unless it was deleted.

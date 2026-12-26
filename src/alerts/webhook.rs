@@ -13,7 +13,7 @@ use sha2::Sha256;
 use tokio::time::timeout;
 use url::Url;
 
-use crate::alerts::{Alert, Channel};
+use crate::alerts::{Alert, Channel, Subject};
 use crate::checks::Checker;
 use crate::checks::http::exchange;
 use crate::incidents::IncidentEvent;
@@ -35,6 +35,8 @@ struct Body<'a> {
     event: &'static str,
     sent_at: String,
     incident: Option<IncidentBody<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cannot_check: Option<BlindBody<'a>>,
     monitor: Option<MonitorBody<'a>>,
     link: Option<&'a str>,
 }
@@ -47,6 +49,14 @@ struct IncidentBody<'a> {
     by_hand: bool,
     opened_at: String,
     closed_at: Option<String>,
+}
+
+#[derive(Serialize)]
+struct BlindBody<'a> {
+    id: i64,
+    reason: &'a str,
+    began_at: String,
+    ended_at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -120,26 +130,39 @@ fn signed(secret: &str, alert: &Alert, at: i64) -> Result<Request<Full<Bytes>>, 
 
 /// Names what is told, the same in each attempt, so that a receiver knows one it has had.
 fn delivery_id(alert: &Alert, at: i64) -> String {
-    match (alert.test, alert.event) {
-        (true, _) => format!("test-{at}"),
-        (false, IncidentEvent::Opened) => format!("incident-{}-opened", alert.incident.id),
-        (false, IncidentEvent::Closed) => format!("incident-{}-closed", alert.incident.id),
+    let event = match alert.event {
+        IncidentEvent::Opened => "opened",
+        IncidentEvent::Closed => "closed",
+    };
+    match &alert.subject {
+        _ if alert.test => format!("test-{at}"),
+        Subject::Incident(incident) => format!("incident-{}-{event}", incident.id),
+        Subject::Blind(blind) => format!("blind-{}-{event}", blind.id),
     }
 }
 
 fn body(alert: &Alert, id: &str, at: i64) -> Result<Vec<u8>, String> {
-    let incident = &alert.incident;
-    let event = match (alert.test, alert.event) {
-        (true, _) => "test",
-        (false, IncidentEvent::Opened) => "incident.opened",
-        (false, IncidentEvent::Closed) => "incident.closed",
+    let event = match (&alert.subject, alert.event) {
+        _ if alert.test => "test",
+        (Subject::Incident(_), IncidentEvent::Opened) => "incident.opened",
+        (Subject::Incident(_), IncidentEvent::Closed) => "incident.closed",
+        (Subject::Blind(_), IncidentEvent::Opened) => "monitor.cannot_check",
+        (Subject::Blind(_), IncidentEvent::Closed) => "monitor.checked_again",
     };
+    let (incident, blind) = match &alert.subject {
+        _ if alert.test => (None, None),
+        Subject::Incident(incident) => (Some(incident), None),
+        Subject::Blind(blind) => (None, Some(blind)),
+    };
+    let monitor_id = incident
+        .and_then(|incident| incident.monitor_id)
+        .or(blind.map(|blind| blind.monitor_id));
     let body = Body {
         version: VERSION,
         id,
         event,
         sent_at: time(at),
-        incident: (!alert.test).then(|| IncidentBody {
+        incident: incident.map(|incident| IncidentBody {
             id: incident.id,
             title: &incident.title,
             reason: incident.reason.as_deref(),
@@ -147,14 +170,17 @@ fn body(alert: &Alert, id: &str, at: i64) -> Result<Vec<u8>, String> {
             opened_at: time(incident.opened_at),
             closed_at: incident.closed_at.map(time),
         }),
+        cannot_check: blind.map(|blind| BlindBody {
+            id: blind.id,
+            reason: &blind.reason,
+            began_at: time(blind.began_at),
+            ended_at: blind.ended_at.map(time),
+        }),
         monitor: alert
             .monitor
             .as_deref()
             .filter(|_| !alert.test)
-            .map(|name| MonitorBody {
-                id: incident.monitor_id,
-                name,
-            }),
+            .map(|name| MonitorBody { id: monitor_id, name }),
         link: alert.link.as_deref(),
     };
     serde_json::to_vec(&body).map_err(|_| "The alert could not be written as JSON.".into())
@@ -199,6 +225,7 @@ mod tests {
 
     use super::*;
     use crate::alerts::ChannelKind;
+    use crate::blind::Blind;
     use crate::checks::reach::Policy;
     use crate::incidents::Incident;
 
@@ -207,7 +234,7 @@ mod tests {
     fn alert(event: IncidentEvent) -> Alert {
         Alert {
             event,
-            incident: Incident {
+            subject: Subject::Incident(Incident {
                 id: 12,
                 monitor_id: Some(3),
                 title: "Shop \"beta\" is down".into(),
@@ -216,7 +243,7 @@ mod tests {
                 public: true,
                 opened_at: AT - 90_000,
                 closed_at: (event == IncidentEvent::Closed).then_some(AT - 1000),
-            },
+            }),
             monitor: Some("Shop".into()),
             test: false,
             link: Some("https://status.example.com/admin/incidents/12".into()),
@@ -287,6 +314,35 @@ mod tests {
         let again = signed("a secret of the test", &alert(IncidentEvent::Opened), AT + 60_000).unwrap();
         assert_eq!(first["antilia-id"], again.headers()["antilia-id"]);
         assert_ne!(first["antilia-signature"], again.headers()["antilia-signature"]);
+    }
+
+    #[tokio::test]
+    async fn a_monitor_that_cannot_be_checked_is_told_as_no_incident() {
+        let alert = Alert {
+            subject: Subject::Blind(Blind {
+                id: 5,
+                monitor_id: 3,
+                reason: "The plugin “ping” is not there.".into(),
+                began_at: AT - 90_000,
+                ended_at: None,
+            }),
+            ..alert(IncidentEvent::Opened)
+        };
+        let (headers, body) = sent(&alert).await;
+        assert_eq!(headers["antilia-id"], "blind-5-opened");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["event"], "monitor.cannot_check");
+        assert_eq!(body["incident"], Value::Null);
+        assert_eq!(body["monitor"], json!({ "id": 3, "name": "Shop" }));
+        assert_eq!(
+            body["cannot_check"],
+            json!({
+                "id": 5,
+                "reason": "The plugin “ping” is not there.",
+                "began_at": time(AT - 90_000),
+                "ended_at": null,
+            })
+        );
     }
 
     #[tokio::test]

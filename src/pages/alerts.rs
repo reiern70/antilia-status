@@ -189,6 +189,8 @@ impl DataPage for AlertsPage {
                         event: Label::new(move |page: &Shown| {
                             delivery(page, id)
                                 .map(|told| match told.event {
+                                    IncidentEvent::Opened if told.blind => "cannot be checked",
+                                    IncidentEvent::Closed if told.blind => "checked again",
                                     IncidentEvent::Opened => "opened",
                                     IncidentEvent::Closed => "closed",
                                 })

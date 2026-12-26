@@ -15,7 +15,7 @@ program to host yourself, written in Rust with [Bails](https://github.com/reiern
 - **Incidents**: opened after several failed checks in a row, closed when the service answers again, with notes you
   write for your users.
 - **Alerts**: an email or a [webhook](docs/webhooks.md) when an incident opens and when it closes, but not when it ends
-  because you pause or delete the monitor.
+  because you pause or delete the monitor; and when a monitor cannot be checked, and is again.
 - **Planned maintenance**: once or repeated, during which a failure opens no incident and sends no alert.
 - **Status page**: public, with the monitors you choose, their last 90 days, the incidents and the maintenance.
 - **Administration**: behind a login, with one administrator.
