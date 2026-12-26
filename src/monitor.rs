@@ -65,16 +65,21 @@ pub struct Monitor {
 impl Monitor {
     /// The settings a new monitor starts from.
     pub fn new(kind: Kind) -> Self {
+        // A job is a daily one until said otherwise, and a report that does not come tells enough at once.
+        let (interval_s, timeout_s, failures_to_open) = match kind {
+            Kind::Report => (24 * 60 * 60, 60 * 60, 1),
+            Kind::Http | Kind::Tcp | Kind::Dns => (60, 10, 3),
+        };
         Self {
             id: 0,
             revision: 0,
             name: String::new(),
             kind,
             address: String::new(),
-            interval_s: 60,
-            timeout_s: 10,
+            interval_s,
+            timeout_s,
             paused: false,
-            failures_to_open: 3,
+            failures_to_open,
             method: "GET".into(),
             statuses: "200-299".into(),
             contains: String::new(),
