@@ -4,11 +4,14 @@
 //! the middle because another one wrote meanwhile.
 
 mod channels;
+mod dashboard;
 mod incidents;
 mod maintenance;
 mod monitors;
 mod results;
 mod users;
+
+pub use dashboard::Watched;
 
 use std::path::Path;
 use std::time::Duration;
