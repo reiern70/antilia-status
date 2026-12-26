@@ -66,9 +66,10 @@ pub struct Monitor {
 impl Monitor {
     /// The settings a new monitor starts from.
     pub fn new(kind: Kind) -> Self {
-        // A job is a daily one until said otherwise, and a report that does not come tells enough at once.
+        // A job is a daily one until said otherwise, and a report that does not come tells enough at once. It may be
+        // late by more than the hour a clock is set back in autumn, when a day has 25.
         let (interval_s, timeout_s, failures_to_open) = match kind {
-            Kind::Report => (24 * 60 * 60, 60 * 60, 1),
+            Kind::Report => (24 * 60 * 60, 2 * 60 * 60, 1),
             Kind::Http | Kind::Tcp | Kind::Dns => (60, 10, 3),
         };
         Self {

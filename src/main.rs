@@ -156,6 +156,7 @@ async fn serve(
         settings.origin(),
     ));
     tasks.spawn(scheduler::check_monitors(store.clone(), checker, bell.clone()));
+    tasks.spawn(scheduler::follow_maintenance(store.clone(), bell.clone()));
     tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
     let cleanup = sessions.spawn_cleanup(Duration::from_secs(60));
@@ -197,12 +198,18 @@ async fn serve(
     ended
 }
 
-/// Opens the store of the sessions and the open pages. In a file of its own, it never has a check wait.
+/// The most pages of 4 KiB of the file of the sessions, 512 MiB.
+const SESSIONS_LIMIT: &str = "131072";
+
+/// Opens the store of the sessions and the open pages. In a file of its own, it never has a check wait. The file has a
+/// limit: whoever asks for page after page without a cookie has one session kept for each, and is to fill neither the
+/// disk nor, with it, the database of the checks.
 async fn open_sessions(path: &Path) -> Result<SqliteStore, Box<dyn Error>> {
     let options = SqliteConnectOptions::new()
         .filename(path)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
+        .pragma("max_page_count", SESSIONS_LIMIT)
         .busy_timeout(Duration::from_secs(5));
     let pool = SqlitePoolOptions::new()
         .max_connections(4)
@@ -356,6 +363,19 @@ mod tests {
             assert!(answer.starts_with("http/1.1 308"), "{answer}");
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn the_sessions_do_not_fill_the_disk() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = DataFolder::open(folder.path()).unwrap().sessions().unwrap();
+        let sessions = open_sessions(&path).await.unwrap();
+        let mut sizes = Vec::new();
+        for pragma in ["PRAGMA max_page_count", "PRAGMA page_size"] {
+            let size: i64 = sqlx::query_scalar(pragma).fetch_one(sessions.pool()).await.unwrap();
+            sizes.push(size);
+        }
+        assert_eq!(sizes[0] * sizes[1], 512 * 1024 * 1024);
     }
 
     #[tokio::test]

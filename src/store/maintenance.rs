@@ -1,5 +1,7 @@
 //! The planned maintenances. Issue #17.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::maintenance::{Maintenance, PublicMaintenance};
@@ -56,6 +58,30 @@ impl Store {
             }
         }
         Ok(all)
+    }
+
+    /// The maintenances that are on at `now`, and when the next one begins or ends.
+    pub async fn maintenances_on(&self, now: i64) -> Result<(BTreeSet<i64>, Option<i64>), sqlx::Error> {
+        let to_come: Vec<Maintenance> =
+            sqlx::query_as("SELECT * FROM maintenance WHERE repeats <> 'never' OR ends_at > ?")
+                .bind(now)
+                .fetch_all(self.pool())
+                .await?;
+        let mut on = BTreeSet::new();
+        let mut next = None;
+        for maintenance in &to_come {
+            let Some(period) = maintenance.period_from(now) else {
+                continue;
+            };
+            let changes_at = if period.is_on(now) {
+                on.insert(maintenance.id);
+                period.ends_at
+            } else {
+                period.starts_at
+            };
+            next = Some(next.map_or(changes_at, |next: i64| next.min(changes_at)));
+        }
+        Ok((on, next))
     }
 
     /// The monitors a maintenance may be of: all of them, by name.

@@ -156,3 +156,24 @@ async fn a_push_with_200_monitors() {
         println!("{changed} changed: {took:?} with the tester's own work, {bytes} bytes");
     }
 }
+
+/// Its 24 hours are those of the page of the monitor: 24 whole ones before the one that runs.
+#[tokio::test]
+async fn the_last_day_is_that_of_the_page_of_the_monitor() {
+    let mut site = Site::new().await;
+    let shop = add(&site, "Shop").await;
+    let monitor = site.store.monitor(shop).await.unwrap().unwrap();
+    let first = antilia_status::figures::last_day(now());
+    for (at, up) in [(first - 1, false), (first, false), (now(), true)] {
+        let result = if up {
+            CheckResult::up(at, 20)
+        } else {
+            CheckResult::down(at, "Refused.")
+        };
+        site.store.record(&monitor, &result).await.unwrap();
+    }
+    site.tester.get("/admin").await;
+    site.tester.assert_text(&row(shop, "uptime"), "50.00 % in 24 h");
+    site.tester.get(&format!("/admin/monitors/{shop}")).await;
+    site.tester.assert_text("live:uptime", "50.00 %");
+}

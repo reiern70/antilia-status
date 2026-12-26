@@ -20,8 +20,8 @@ use crate::chart;
 use crate::monitor::Kind;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams, span};
 use crate::pages::rows::{notifications, write};
-use crate::pages::state::State;
 use crate::pages::{admin_layout, database, store};
+use crate::state::State;
 use crate::store::Listed;
 
 /// How many monitors the table shows at once, unless another number of these is chosen.
@@ -71,7 +71,7 @@ impl Keyed for Row {
 impl From<&Listed> for Row {
     fn from(listed: &Listed) -> Self {
         let monitor = &listed.monitor;
-        let state = state(listed);
+        let state = listed.state;
         Self {
             id: monitor.id,
             name: monitor.name.clone(),
@@ -88,13 +88,9 @@ impl From<&Listed> for Row {
     }
 }
 
-fn state(listed: &Listed) -> State {
-    State::of(&listed.monitor, listed.up, listed.failures_in_row)
-}
-
 /// The last response time of a monitor that is up.
 fn response(listed: &Listed) -> Option<u32> {
-    listed.millis.filter(|_| state(listed) == State::Up)
+    listed.millis.filter(|_| listed.state == State::Up)
 }
 
 /// The monitors, as the table asks for them.
@@ -109,13 +105,13 @@ impl DataProvider for Monitors {
         found.map_err(database)
     }
 
-    /// Sorted here and not by the database, since how a monitor is [`State`] alone tells, and they are hundreds.
+    /// Sorted here and not by the database, since how a monitor is only `Store::states` tells, and they are hundreds.
     async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<Row>> {
         let found = store(cx.extension())?.monitors_with(query.filter, u32::MAX).await;
         let mut found = found.map_err(database)?;
         if let Some(sort) = query.sort {
             let compare: fn(&Listed, &Listed) -> Ordering = match sort.key.as_str() {
-                "state" => |a, b| state(a).cmp(&state(b)),
+                "state" => |a, b| a.state.cmp(&b.state),
                 "every" => |a, b| a.monitor.interval_s.cmp(&b.monitor.interval_s),
                 "response" => |a, b| response(a).cmp(&response(b)),
                 // As the database gives them.

@@ -24,6 +24,15 @@ pub struct NamedIncident {
     #[sqlx(flatten)]
     pub incident: Incident,
     pub monitor_name: Option<String>,
+    /// Whether the public page shows its monitor; without that it does not show the incident.
+    pub monitor_public: Option<bool>,
+}
+
+impl NamedIncident {
+    /// Whether the public page shows it.
+    pub fn is_shown(&self) -> bool {
+        self.incident.public && self.monitor_public != Some(false)
+    }
 }
 
 /// The order of a list of incidents.
@@ -98,7 +107,8 @@ impl Store {
     ) -> Result<Vec<NamedIncident>, sqlx::Error> {
         let order = order.sql();
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT incident.*, monitor.name AS monitor_name {INCIDENTS_WITH} ORDER BY {order} LIMIT ?2 OFFSET ?3"
+            "SELECT incident.*, monitor.name AS monitor_name, monitor.public AS monitor_public
+             {INCIDENTS_WITH} ORDER BY {order} LIMIT ?2 OFFSET ?3"
         )))
         .bind(text)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
@@ -119,7 +129,7 @@ impl Store {
     /// The incident `id`.
     pub async fn incident(&self, id: i64) -> Result<Option<NamedIncident>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT incident.*, monitor.name AS monitor_name
+            "SELECT incident.*, monitor.name AS monitor_name, monitor.public AS monitor_public
              FROM incident LEFT JOIN monitor ON monitor.id = incident.monitor_id
              WHERE incident.id = ?",
         )
@@ -189,14 +199,7 @@ impl Store {
         if closed == 0 {
             return Ok(ClosedByHand::No);
         }
-        let alerted: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM delivery WHERE incident_id = ? AND event = 'opened')")
-                .bind(id)
-                .fetch_one(&mut *write)
-                .await?;
-        if alerted {
-            queue::add(&mut write, id, IncidentEvent::Closed).await?;
-        }
+        let alerted = queue::add(&mut write, id, IncidentEvent::Closed).await? > 0;
         write.commit().await?;
         Ok(ClosedByHand::Yes { alerted })
     }

@@ -2,9 +2,12 @@
 
 mod common;
 
+use antilia_status::checks::CheckResult;
+use antilia_status::maintenance::{Maintenance, Repeats};
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::now;
 use antilia_status::store::Store;
+use antilia_status::store::public::PublicState;
 use bails_test::Tester;
 use common::{Site, monitor};
 use http::StatusCode;
@@ -262,4 +265,56 @@ async fn a_maintenance_shows_before_and_during_with_its_public_monitors_only() {
         .assert_text("planned:rows:1:when", "Planned:")
         .assert_not_contains("Far away")
         .assert_not_contains("Payroll");
+}
+
+/// Whatever happened, the public page and the pages of the administrator go by the same.
+#[tokio::test]
+async fn it_says_of_a_monitor_what_the_administrator_reads() {
+    let mut site = Site::new().await;
+    let id = site.store.add_monitor(&public("Shop")).await.unwrap();
+    let shop = async || site.store.monitor(id).await.unwrap().unwrap();
+    let mut at = now() - 60_000;
+    let mut fail = async || {
+        at += 1000;
+        let failure = CheckResult::down(at, "Refused.");
+        site.store.record(&shop().await, &failure).await.unwrap();
+    };
+    let mut said = Vec::new();
+    let mut say = async || {
+        let state = site.store.states(Some(id), now()).await.unwrap()[&id];
+        let public = site.store.public(now(), 0).await.unwrap();
+        said.push((state.word(), public.monitors[0].state));
+    };
+    say().await;
+    fail().await;
+    say().await;
+    fail().await;
+    fail().await;
+    say().await;
+    let mut other = shop().await;
+    other.address = "https://other.example".into();
+    assert!(site.store.save_monitor(&other).await.unwrap());
+    say().await;
+    let disks = Maintenance {
+        id: 0,
+        title: "New disks".into(),
+        starts_at: now() - 60_000,
+        ends_at: now() + 60_000,
+        repeats: Repeats::Never,
+        zone: "UTC".into(),
+    };
+    site.store.save_maintenance(&disks, &[id]).await.unwrap();
+    say().await;
+    assert_eq!(
+        said,
+        [
+            ("Not checked yet", PublicState::New),
+            ("Failing", PublicState::Up),
+            ("Down", PublicState::Down),
+            ("Down", PublicState::Down),
+            ("Maintenance", PublicState::Maintenance),
+        ]
+    );
+    site.tester.get("/admin").await;
+    site.tester.assert_text("board:totals", "1 maintenance");
 }

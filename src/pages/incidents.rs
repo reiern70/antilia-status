@@ -284,7 +284,7 @@ fn about(row: &NamedIncident) -> String {
     if row.incident.by_hand {
         about.push("opened by hand");
     }
-    about.push(if row.incident.public { "public" } else { "not public" });
+    about.push(if row.is_shown() { "public" } else { "not public" });
     about.join(" · ")
 }
 

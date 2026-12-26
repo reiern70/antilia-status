@@ -12,15 +12,15 @@ use serde::{Deserialize, Serialize};
 use crate::bell::{CHANGED, Changes};
 use crate::chart;
 use crate::checks::certificate;
-use crate::figures::{self, DAY, HOUR, Summary, percent};
+use crate::figures::{self, DAY, HOUR, Summary, last_day, percent};
 use crate::incidents::Incident;
 use crate::monitor::{Kind, Monitor};
 use crate::now;
 use crate::pages::incident::IncidentPage;
 use crate::pages::incidents::when;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
-use crate::pages::state::State;
 use crate::pages::{Id, admin_layout, database, store, time};
+use crate::state::State;
 use crate::store::{Keep, MonitorState, ResultOrder, Span, Store, StoredResult, Wanted};
 
 const MINUTE: i64 = 60 * 1000;
@@ -61,29 +61,48 @@ impl Period {
         }
     }
 
-    /// The length of a step of the chart, how many there are, and how many times are written below them. `interval` is
-    /// the time between two checks: a step is not shorter, or most would be empty.
-    fn steps(self, interval: i64) -> (i64, u16, usize) {
+    /// The length of a step of the chart. `interval` is the time between two checks: a step is not shorter, or most
+    /// would be empty.
+    fn step(self, interval: i64) -> i64 {
         match self {
-            Self::Day => {
-                let step = [5, 10, 15, 30]
-                    .map(|minutes| minutes * MINUTE)
-                    .into_iter()
-                    .find(|step| *step >= interval)
-                    .unwrap_or(HOUR);
-                (step, u16::try_from(DAY / step).unwrap_or(u16::MAX), 4)
-            }
-            Self::Week => (HOUR, 7 * 24, 7),
-            Self::Month => (4 * HOUR, 30 * 6, 6),
-            Self::Quarter => (DAY, 90, 6),
-            Self::Year => (DAY, 365, 5),
+            Self::Day => [5, 10, 15, 30]
+                .map(|minutes| minutes * MINUTE)
+                .into_iter()
+                .find(|step| *step >= interval)
+                .unwrap_or(HOUR),
+            Self::Week => HOUR,
+            Self::Month => 4 * HOUR,
+            Self::Quarter | Self::Year => DAY,
+        }
+    }
+
+    /// When it begins at `now`, and how many steps of `step` it has, the running one among them.
+    fn since(self, step: i64, now: i64) -> (i64, u16) {
+        let running = now.div_euclid(step);
+        let first = match self {
+            Self::Day => last_day(now).div_euclid(step),
+            Self::Week => running + 1 - 7 * 24,
+            Self::Month => running + 1 - 30 * 6,
+            Self::Quarter => running + 1 - 90,
+            Self::Year => running + 1 - 365,
+        };
+        (first * step, u16::try_from(running + 1 - first).unwrap_or(u16::MAX))
+    }
+
+    /// How many times are written below the chart.
+    fn labels(self) -> usize {
+        match self {
+            Self::Day => 4,
+            Self::Week => 7,
+            Self::Month | Self::Quarter => 6,
+            Self::Year => 5,
         }
     }
 
     /// From when until when it is at `now`, with the length of a step of the chart and how many there are.
     fn span(self, monitor: &Monitor, now: i64) -> (i64, i64, i64, u16) {
-        let (step, count, _) = self.steps(i64::from(monitor.interval_s) * 1000);
-        let from = (now.div_euclid(step) - i64::from(count) + 1) * step;
+        let step = self.step(i64::from(monitor.interval_s) * 1000);
+        let (from, count) = self.since(step, now);
         (from, now.saturating_add(1), step, count)
     }
 }
@@ -119,7 +138,8 @@ impl Looking {
 /// What each request loads.
 pub struct Found {
     monitor: Monitor,
-    state: Option<MonitorState>,
+    state: State,
+    known: Option<MonitorState>,
     /// The period's steps, for the chart, and all of them as one.
     steps: Vec<Summary>,
     sum: Summary,
@@ -274,9 +294,9 @@ impl DataPage for MonitorPage {
             layout: admin_layout(),
             live: Container::new(monitor_view::Live {
                 name: Label::new(|page: &Shown| page.data().monitor.name.clone()),
-                state: Label::new(|page: &Shown| state(page.data()).word()).append_attribute(
+                state: Label::new(|page: &Shown| page.data().state.word()).append_attribute(
                     "class",
-                    |page: &Shown| state(page.data()).class(),
+                    |page: &Shown| page.data().state.class(),
                     " ",
                 ),
                 edit: PageLink::to::<MonitorFormPage>(|page: &Shown| MonitorFormParams {
@@ -311,9 +331,10 @@ impl DataPage for MonitorPage {
                 }),
                 chart: TrustedLabel::new(|page: &Shown| {
                     let interval = i64::from(page.data().monitor.interval_s) * 1000;
-                    let (step, _, labels) = page.at().period.steps(interval);
+                    let period = page.at().period;
                     // A step and a half, so that a check a little late does not break the line.
-                    chart::response_times(&page.data().steps, step.max(interval).saturating_mul(3) / 2, labels)
+                    let apart = period.step(interval).max(interval).saturating_mul(3) / 2;
+                    chart::response_times(&page.data().steps, apart, period.labels())
                 })
                 .set_attribute("aria-label", |page: &Shown| {
                     described(page.at().period, &page.data().sum)
@@ -405,7 +426,8 @@ async fn find(store: &Store, looked: &Looked, results: TableData<Row>, now: i64)
         }
     };
     Ok(Some(Found {
-        state: store.state(id).await?,
+        state: store.states(Some(id), now).await?.remove(&id).unwrap_or_default(),
+        known: store.state(id).await?,
         steps: figures::last(&rows, step, count, now),
         sum,
         incidents: store.incidents_of(id, INCIDENTS).await?,
@@ -413,12 +435,6 @@ async fn find(store: &Store, looked: &Looked, results: TableData<Row>, now: i64)
         monitor,
         now,
     }))
-}
-
-fn state(found: &Found) -> State {
-    let state = found.state.as_ref();
-    let failures = state.map_or(0, |state| state.failures_in_row);
-    State::of(&found.monitor, state.and_then(|state| state.up), failures)
 }
 
 fn address(monitor: &Monitor) -> String {
@@ -430,7 +446,7 @@ fn address(monitor: &Monitor) -> String {
 
 /// The last check in words: `Last checked 2026-12-26 14:05 UTC: 87 ms`.
 fn last(found: &Found) -> String {
-    let Some(state) = &found.state else {
+    let Some(state) = &found.known else {
         return String::new();
     };
     let Some(checked_at) = state.checked_at else {
@@ -445,7 +461,7 @@ fn last(found: &Found) -> String {
 }
 
 fn warning(found: &Found) -> Option<String> {
-    let state = found.state.as_ref().filter(|_| found.monitor.kind == Kind::Http)?;
+    let state = found.known.as_ref().filter(|_| found.monitor.kind == Kind::Http)?;
     certificate::warning(state.cert_expires_at, found.monitor.cert_days, found.now)
 }
 

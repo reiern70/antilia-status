@@ -104,10 +104,11 @@ impl DataPage for IncidentPage {
                         }
                     }),
                     public: Label::new(|page: &Shown| {
-                        if page.data().row.incident.public {
-                            "Shown, with its notes"
-                        } else {
-                            "Not shown"
+                        let row = &page.data().row;
+                        match (row.incident.public, row.is_shown()) {
+                            (_, true) => "Shown, with its notes",
+                            (true, false) => "Not shown while its monitor is not shown there",
+                            (false, false) => "Not shown",
                         }
                     }),
                 })
