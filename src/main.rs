@@ -1,80 +1,372 @@
-//! Serves Antilia Status. Issue #19.
-//!
-//! `ANTILIA_LISTEN` is the address it listens on, `127.0.0.1:3000` unless set, and `ANTILIA_DATABASE` the SQLite file,
-//! `antilia-status.db` in the current folder unless set.
+//! Serves Antilia Status. Issue #19. `docs/installing.md` tells its settings, which `config` reads.
 
 use std::env;
 use std::error::Error;
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::io::{self, IsTerminal, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
 
 use antilia_status::alerts::queue;
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
+use antilia_status::config::{DataFolder, Settings};
 use antilia_status::login;
 use antilia_status::scheduler;
 use antilia_status::store::{self, Store};
 use axum::Router;
-use bails::Mode;
+use axum::http::StatusCode;
+use axum::http::header::CACHE_CONTROL;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use bails::headers::{Hsts, SecurityHeaders};
+use bails::https::Https;
+use bails::{AppBuilder, Mode};
 use bails_axum::RouterExt;
+use bails_sqlx::SqliteStore;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::oneshot;
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+const USAGE: &str = "\
+Usage: antilia-status            serves the pages and checks the monitors
+       antilia-status health     asks the one that runs whether it is well
+       antilia-status --version
 
-    let address: SocketAddr = match env::var("ANTILIA_LISTEN") {
-        Ok(text) => text.parse().map_err(|error| format!("ANTILIA_LISTEN: {error}"))?,
-        Err(_) => SocketAddr::from(([127, 0, 0, 1], 3000)),
+Its settings are environment variables: see docs/installing.md.";
+
+/// Where a program that watches this one asks whether it is well.
+const HEALTH: &str = "/health";
+
+/// How long the database may take to tell that it is there.
+const HEALTH_LIMIT: Duration = Duration::from_secs(2);
+
+/// How long the open connections may take to end when the program stops. Those of the pages that wait for a push never
+/// end by themselves. Docker kills a program 10 seconds after it asked it to stop.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the databases may take to close after that.
+const CLOSE_LIMIT: Duration = Duration::from_secs(2);
+
+fn main() -> ExitCode {
+    let mut arguments = env::args_os().skip(1);
+    let command = arguments.next();
+    let command = command.as_ref().map(|command| command.to_str().unwrap_or_default());
+    let done = match (command, arguments.next()) {
+        (None, _) => run(),
+        (Some("health"), None) => ask_health(),
+        (Some("--version"), None) => {
+            println!("antilia-status {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        (Some("--help"), None) => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
     };
-    // Whoever opens the pages may change the monitors, and has this machine connect where they say.
-    if !address.ip().is_loopback() {
-        return Err("ANTILIA_LISTEN: only this machine may reach it, as 127.0.0.1:3000, until there is a login".into());
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("antilia-status: {error}");
+            ExitCode::FAILURE
+        }
     }
-    let path = env::var_os("ANTILIA_DATABASE").map_or_else(|| PathBuf::from("antilia-status.db"), PathBuf::from);
+}
+
+#[tokio::main]
+async fn run() -> Result<(), Box<dyn Error>> {
+    // Heard from the start: the first process of a container is not stopped by a signal it does not listen to.
+    let mut interrupted = signal(SignalKind::interrupt())?;
+    let mut terminated = signal(SignalKind::terminate())?;
+    let stop = async move {
+        tokio::select! {
+            _ = interrupted.recv() => {}
+            _ = terminated.recv() => {}
+        }
+    };
+
+    let settings = Settings::read(env::vars_os())?;
+    let filter = EnvFilter::try_new(&settings.log).map_err(|_| "ANTILIA_LOG: not a level, as info or warn")?;
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(io::stdout().is_terminal())
+        .init();
+    for name in &settings.unknown {
+        tracing::warn!("{name} is not a setting, and changes nothing");
+    }
+
+    let listener = TcpListener::bind(settings.listen)
+        .await
+        .map_err(|error| format!("ANTILIA_LISTEN: {}: {error}", settings.listen))?;
+    serve(&settings, listener, stop).await
+}
+
+/// Checks the monitors and answers on `listener` until `stop` is ready, or until a background task ends, which is an
+/// error: whoever started the program starts it again, rather than have it answer without checking anything.
+async fn serve(
+    settings: &Settings,
+    listener: TcpListener,
+    stop: impl Future<Output = ()>,
+) -> Result<(), Box<dyn Error>> {
+    let folder = DataFolder::open(&settings.data)?;
+    let secret = settings.secret(&folder)?;
+    let path = folder.database()?;
     let store = Store::open(&path)
         .await
         .map_err(|error| format!("the database {} could not be opened: {error}", path.display()))?;
-
     if let Some(file) = login::offer_setup(&store, &path).await? {
         tracing::info!(
-            "there is no administrator yet: create one at /sign-in, with the code in {}",
+            "there is no administrator yet: create one at {}/sign-in, with the code in {}",
+            settings.origin(),
             file.display()
         );
     }
+    let path = folder.sessions()?;
+    let sessions = open_sessions(&path)
+        .await
+        .map_err(|error| format!("the database {} could not be opened: {error}", path.display()))?;
 
     let bell = Bell::default();
-    let checker = Checker::default();
+    let checker = Checker {
+        policy: settings.policy.clone(),
+        ..Checker::default()
+    };
     let app = antilia_status::app(store.clone(), bell.clone(), checker.clone())
-        .mode(Mode::Development)
-        .build();
-    let listener = tokio::net::TcpListener::bind(address).await?;
+        .mode(Mode::Production)
+        .secret(secret)
+        .session_store(sessions.sessions())
+        .store(sessions.clone())
+        .stop_timeout(CLOSE_LIMIT);
+    let app = at_public_address(app, settings).build();
+
     let mut tasks = JoinSet::new();
-    tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(queue::send_alerts(
         store.clone(),
         checker.clone(),
         bell.clone(),
-        format!("http://{address}"),
+        settings.origin(),
     ));
-    tasks.spawn(scheduler::check_monitors(store, checker, bell.clone()));
+    tasks.spawn(scheduler::check_monitors(store.clone(), checker, bell.clone()));
+    tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
+    let cleanup = sessions.spawn_cleanup(Duration::from_secs(60));
 
-    tracing::info!("listening on http://{}", listener.local_addr()?);
-    let router = Router::new().bails(app.clone());
-    let mut terminated = signal(SignalKind::terminate())?;
-    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminated.recv() => {}
-            }
-        })
-        .await?;
-    app.stop().await;
+    let asked = store.clone();
+    let router = Router::new()
+        .route(HEALTH, get(move || health(asked.clone())))
+        .bails(app.clone());
+    let (stopping, stopped) = oneshot::channel::<()>();
+    let mut serving = Box::pin(
+        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .into_future(),
+    );
+    tracing::info!("listening on {}, for {}", settings.listen, settings.origin());
+
+    let ended = tokio::select! {
+        ended = &mut serving => return Err(ended.err().map_or("the server ended".into(), Into::into)),
+        _ = tasks.join_next() => Err("a background task ended".into()),
+        () = stop => Ok(()),
+    };
+    tracing::info!("stopping");
+    let _ = stopping.send(());
     tasks.shutdown().await;
+    if timeout(STOP_LIMIT, serving).await.is_err() {
+        tracing::info!("closing the connections that are still open");
+    }
+    app.stop().await;
+    cleanup.abort();
+    let closed = async {
+        store.pool().close().await;
+        sessions.pool().close().await;
+    };
+    if timeout(CLOSE_LIMIT, closed).await.is_err() {
+        tracing::warn!("the databases were still in use");
+    }
+    ended
+}
+
+/// Opens the store of the sessions and the open pages. In a file of its own, it never has a check wait.
+async fn open_sessions(path: &Path) -> Result<SqliteStore, Box<dyn Error>> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .busy_timeout(Duration::from_secs(5));
+    let pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await?;
+    let store = SqliteStore::new(pool);
+    store.create_table().await?;
+    Ok(store)
+}
+
+/// Has `app` write its public address, and answer over HTTPS alone when that address is.
+fn at_public_address(app: AppBuilder, settings: &Settings) -> AppBuilder {
+    let app = app.public_origin(&settings.origin());
+    let url = &settings.public_url;
+    let Some(host) = url.host_str().filter(|_| url.scheme() == "https") else {
+        return app;
+    };
+    let https = Https::host(host)
+        .port(url.port().unwrap_or(443))
+        .everywhere()
+        .behind_proxy(settings.proxies.iter().copied());
+    // A day, renewed by each visit: a browser that was told does not go back to plain HTTP before.
+    let hsts = Hsts::max_age(Duration::from_secs(24 * 60 * 60));
+    app.https(https).security_headers(SecurityHeaders::default().hsts(hsts))
+}
+
+/// Whether the database answers. Anyone may ask, so it tells no more; and over plain HTTP, since whoever asks is not
+/// behind the proxy.
+async fn health(store: Store) -> impl IntoResponse {
+    let read = sqlx::query("SELECT count(*) FROM sqlite_schema").execute(store.pool());
+    let (status, text) = match timeout(HEALTH_LIMIT, read).await {
+        Ok(Ok(_)) => (StatusCode::OK, "ok\n"),
+        Ok(Err(error)) => {
+            tracing::error!("the database does not answer: {error}");
+            (StatusCode::SERVICE_UNAVAILABLE, "the database does not answer\n")
+        }
+        Err(_) => {
+            tracing::error!("the database does not answer in time");
+            (StatusCode::SERVICE_UNAVAILABLE, "the database does not answer\n")
+        }
+    };
+    (status, [(CACHE_CONTROL, "no-store")], text)
+}
+
+/// Asks the program that runs with the same settings whether it is well, for an image that holds no other program to
+/// ask with.
+fn ask_health() -> Result<(), Box<dyn Error>> {
+    let mut address = Settings::read(env::vars_os())?.listen;
+    if address.ip().is_unspecified() {
+        address.set_ip(match address.ip() {
+            IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            IpAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    let limit = Duration::from_secs(4);
+    let mut stream = TcpStream::connect_timeout(&address, limit)?;
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
+    write!(
+        stream,
+        "GET {HEALTH} HTTP/1.1\r\nhost: {address}\r\nconnection: close\r\n\r\n"
+    )?;
+    let mut answer = [0; 12];
+    stream.read_exact(&mut answer)?;
+    if &answer != b"HTTP/1.1 200" {
+        return Err("it is not well".into());
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    fn settings(folder: &Path, given: &[(&str, &str)]) -> Settings {
+        let folder = [("ANTILIA_DATA", folder.to_str().unwrap())];
+        Settings::read(
+            given
+                .iter()
+                .chain(&folder)
+                .map(|(name, value)| (name.into(), value.into())),
+        )
+        .unwrap()
+    }
+
+    /// What `address` answers to a `GET` of `path` with `headers`.
+    async fn ask(address: SocketAddr, path: &str, headers: &str) -> String {
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nhost: forged.example\r\nconnection: close\r\n{headers}\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        answer.to_ascii_lowercase()
+    }
+
+    /// Serves with `settings` while `during` asks.
+    async fn while_serving<F: Future<Output = ()>>(settings: &Settings, during: impl FnOnce(SocketAddr) -> F) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        serve(settings, listener, during(address)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn behind_a_proxy_only_https_is_answered() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = settings(
+            folder.path(),
+            &[("ANTILIA_PUBLIC_URL", "https://status.example.com:8443")],
+        );
+        while_serving(&settings, async |address| {
+            let plain = ask(address, "/sign-in", "").await;
+            assert!(plain.starts_with("http/1.1 308"), "{plain}");
+            assert!(
+                plain.contains("location: https://status.example.com:8443/sign-in\r\n"),
+                "{plain}"
+            );
+
+            let secure = ask(address, "/sign-in", "x-forwarded-proto: https\r\n").await;
+            assert!(secure.starts_with("http/1.1 200"), "{secure}");
+            assert!(
+                secure.contains("strict-transport-security: max-age=86400\r\n"),
+                "{secure}"
+            );
+            assert!(secure.contains("content-security-policy: "), "{secure}");
+
+            let admin = ask(address, "/admin", "x-forwarded-proto: https\r\n").await;
+            assert!(admin.starts_with("http/1.1 30"), "{admin}");
+            assert!(admin.contains("/sign-in"), "{admin}");
+
+            let health = ask(address, HEALTH, "").await;
+            assert!(health.starts_with("http/1.1 200"), "{health}");
+            assert!(health.ends_with("\r\n\r\nok\n"), "{health}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_is_not_named_is_not_believed() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = settings(
+            folder.path(),
+            &[
+                ("ANTILIA_PUBLIC_URL", "https://status.example.com"),
+                ("ANTILIA_PROXIES", "192.0.2.1"),
+            ],
+        );
+        while_serving(&settings, async |address| {
+            let answer = ask(address, "/sign-in", "x-forwarded-proto: https\r\n").await;
+            assert!(answer.starts_with("http/1.1 308"), "{answer}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_database_that_does_not_answer_is_not_well() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("antilia.db")).await.unwrap();
+        assert_eq!(health(store.clone()).await.into_response().status(), StatusCode::OK);
+        store.pool().close().await;
+        assert_eq!(
+            health(store).await.into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
 }

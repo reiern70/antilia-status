@@ -1,0 +1,123 @@
+//! The program as it is started, asked and stopped. Issue #19.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+fn program(folder: &Path, listen: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_antilia-status"));
+    command
+        .env_clear()
+        .env("ANTILIA_DATA", folder)
+        .env("ANTILIA_LISTEN", listen);
+    command
+}
+
+/// An address of this machine that was free a moment ago.
+fn free_address() -> SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap()
+}
+
+/// A program that runs, killed when it is dropped.
+struct Running(Child);
+
+impl Running {
+    /// Starts it, and waits until it listens.
+    fn start(folder: &Path, address: SocketAddr) -> Self {
+        let child = program(folder, &address.to_string())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut running = Self(child);
+        let mut log = BufReader::new(running.0.stdout.take().unwrap());
+        let mut line = String::new();
+        while !line.contains("listening on") {
+            line.clear();
+            assert_ne!(log.read_line(&mut line).unwrap(), 0, "it ended before it listened");
+        }
+        // The rest of the log is read, so that writing it never fails.
+        std::thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
+        running
+    }
+
+    /// Asks it to stop, and tells whether it ended well within `limit`.
+    fn stops_within(mut self, limit: Duration) -> bool {
+        let id = self.0.id().to_string();
+        assert!(Command::new("kill").args(["-TERM", &id]).status().unwrap().success());
+        let asked = Instant::now();
+        while asked.elapsed() < limit {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                return status.success();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn error(output: &Output) -> String {
+    assert_eq!(output.status.code(), Some(1));
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+#[test]
+fn it_starts_tells_its_health_and_stops() {
+    let folder = tempfile::tempdir().unwrap();
+    let address = free_address();
+    let health = || {
+        program(folder.path(), &address.to_string())
+            .arg("health")
+            .output()
+            .unwrap()
+    };
+
+    assert!(!health().status.success());
+    let running = Running::start(folder.path(), address);
+    let answer = health();
+    assert!(answer.status.success(), "{}", error(&answer));
+
+    let second = program(folder.path(), "127.0.0.1:0").output().unwrap();
+    assert!(error(&second).contains("another Antilia Status is using it"));
+
+    assert!(running.stops_within(Duration::from_secs(4)));
+    assert!(!health().status.success());
+
+    // Everything is in the two databases once it stopped.
+    assert!(folder.path().join("antilia-status.db").exists());
+    assert!(!folder.path().join("antilia-status.db-wal").exists());
+    assert!(!folder.path().join("sessions.db-wal").exists());
+}
+
+#[test]
+fn a_connection_that_stays_open_does_not_keep_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let address = free_address();
+    let running = Running::start(folder.path(), address);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.write_all(b"GET / HTTP/1.1\r\nhost: loc").unwrap();
+    assert!(running.stops_within(Duration::from_secs(9)));
+}
+
+#[test]
+fn a_wrong_setting_stops_it_with_its_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let output = program(folder.path(), "nowhere").output().unwrap();
+    assert!(error(&output).starts_with("antilia-status: ANTILIA_LISTEN: "));
+    let output = program(folder.path(), "127.0.0.1:0")
+        .env("ANTILIA_SECRET", "hunter2")
+        .output()
+        .unwrap();
+    let text = error(&output);
+    assert!(text.contains("ANTILIA_SECRET: ") && !text.contains("hunter2"), "{text}");
+    assert!(output.stdout.is_empty());
+}

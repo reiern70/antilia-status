@@ -1,0 +1,170 @@
+# Installing Antilia Status
+
+There is no release yet: build it from the repository.
+
+One program and one folder. A proxy in front of it, such as [Caddy](https://caddyserver.com), answers over HTTPS and
+passes the requests on.
+
+## Settings
+
+Each is an environment variable, or a line `NAME=value` in the file `ANTILIA_CONFIG` names, where `#` begins a line that
+is not read. The environment wins over the file, and an empty value is none. A setting that cannot be read stops the
+program as it starts, with its name.
+
+| Setting | Unless given | What it is |
+|---|---|---|
+| `ANTILIA_LISTEN` | `127.0.0.1:3000` | The IP address and the port it listens on. |
+| `ANTILIA_DATA` | `data` | The folder of all it keeps, made when there is none. |
+| `ANTILIA_PUBLIC_URL` | `http://localhost:` and the port | The address your users open, `https://status.example.com`. Needed when it listens to other machines. It is HTTPS, or `localhost`: over plain HTTP browsers keep nobody signed in. |
+| `ANTILIA_PROXIES` | this machine, when it listens there alone | The IP addresses of the proxy, separated by commas. A network stands for its addresses, at most 256: `172.30.0.0/28`. |
+| `ANTILIA_ALLOWED_NETWORKS` | none | The private networks and addresses the checks and the webhooks may reach, separated by commas: `10.0.0.0/8, fd00::/8, 127.0.0.1`. |
+| `ANTILIA_SECRET` | drawn at the first start, and kept in the data folder | 64 hexadecimal digits that sign the cookies, as `openssl rand -hex 32` draws them. Another one signs everybody out. |
+| `ANTILIA_LOG` | `info` | What is logged: `error`, `warn`, `info` or `debug`. |
+
+- Name in `ANTILIA_PROXIES` nothing but the proxy. What it says about where a request came from is believed, and who tries
+  passwords is told apart by it.
+- `ANTILIA_ALLOWED_NETWORKS` opens your network to whoever administers the monitors. The addresses of the link itself,
+  `169.254.x.x`, and those where clouds tell their machines secrets are opened only one by one, by exactly that address,
+  never by a network that holds them, not even `0.0.0.0/0`.
+- Give a file that holds the secret the mode 600.
+
+## The first administrator
+
+While there is none, each start writes a new code into the file `antilia-status.db.setup-code` of the data folder, which
+only the program's user reads, and the log tells where. Open `/sign-in`, give the code, and choose a name and a password.
+The file is deleted at the first start after that, and its code is worth nothing before.
+
+## The binary
+
+With Rust 1.94 or newer and a C compiler:
+
+```sh
+cargo build --release --locked
+sudo install target/release/antilia-status /usr/local/bin/
+```
+
+A systemd unit runs it under a user of its own:
+
+```ini
+# /etc/systemd/system/antilia-status.service
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/antilia-status
+Environment=ANTILIA_DATA=/var/lib/antilia-status
+Environment=ANTILIA_PUBLIC_URL=https://status.example.com
+DynamicUser=yes
+StateDirectory=antilia-status
+StateDirectoryMode=0700
+Restart=on-failure
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+```
+
+And the proxy on the same machine, here Caddy, which gets the certificate by itself:
+
+```caddyfile
+status.example.com {
+	reverse_proxy 127.0.0.1:3000 {
+		header_up -Forwarded
+	}
+}
+```
+
+Caddy writes `X-Forwarded-Proto` and `X-Forwarded-For` itself. `Forwarded`, which it would pass on as the browser sent it,
+is taken out; another proxy must do the same.
+
+## Docker
+
+No image is published: build it from the repository.
+
+```sh
+docker build -t antilia-status .
+```
+
+It holds the program and the root certificates, no shell, and runs as the user 65534. What it keeps is in the volume
+`/data`; a folder of yours mounted there must belong to that user. With Compose, and Caddy as the proxy, whose
+`Caddyfile` is the one above with `antilia-status:3000` in place of `127.0.0.1:3000`:
+
+```yaml
+services:
+  antilia-status:
+    image: antilia-status
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      ANTILIA_PUBLIC_URL: https://status.example.com
+      ANTILIA_PROXIES: 172.30.0.2
+    volumes:
+      - data:/data
+    networks:
+      - proxied
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    networks:
+      proxied:
+        ipv4_address: 172.30.0.2
+
+volumes:
+  data:
+  certificates:
+
+networks:
+  proxied:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/28
+          ip_range: 172.30.0.8/29
+```
+
+The image has no shell to read the code of the first administrator with, so copy the file out:
+
+```sh
+docker compose cp antilia-status:/data/antilia-status.db.setup-code setup-code
+```
+
+With `docker run`, it is `docker cp`, with the container's name.
+
+To try it on your own machine, without a proxy:
+
+```sh
+docker run --name status --volume status:/data --publish 127.0.0.1:3000:3000 \
+  --env ANTILIA_PUBLIC_URL=http://localhost:3000 antilia-status
+```
+
+In the Compose file the proxy has an address of its own, outside the range
+Docker gives the others from, so that the program knows it.
+
+## Health
+
+`/health` answers `200` and `ok` while the program runs and its database answers, `503` when the database does not. It
+answers over plain HTTP too, and tells nothing else. `antilia-status health`, with the same settings, asks it and ends
+with 0 or 1: the image's health check. When one of its own tasks ends, as the one that checks the monitors, the program
+ends with an error, for systemd or Docker to start it again.
+
+## Stopping
+
+On `SIGTERM` or Ctrl-C it takes no more requests, gives those under way 5 seconds, and closes its databases. A check that
+ran is made again after the next start.
+
+## What it keeps
+
+In the data folder, which one program at a time may use:
+
+- `antilia-status.db`: the monitors, their results, the incidents and the rest. Back it up with
+  `sqlite3 antilia-status.db ".backup copy.db"`, or copy the folder while the program is stopped. The copy holds the
+  secrets of your webhooks.
+- `sessions.db`: who is signed in, and the open pages. It needs no backup, and may be deleted while the program is
+  stopped.
+- `secret`: what signs the cookies, when `ANTILIA_SECRET` is not given.
