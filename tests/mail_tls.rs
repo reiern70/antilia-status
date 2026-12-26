@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use antilia_status::alerts::email::{MailServer, Security};
 use antilia_status::alerts::{ChannelKind, queue};
-use antilia_status::checks::Checker;
+use antilia_status::checks::{Checker, tls_provider};
 use common::store;
 use rustls::pki_types::PrivateKeyDer;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -18,7 +18,9 @@ use tokio_rustls::TlsAcceptor;
 /// A mail server for `localhost` that tells each line it reads.
 async fn serve(certificate: &rcgen::CertifiedKey<rcgen::KeyPair>, told: mpsc::UnboundedSender<String>) -> MailServer {
     let key = PrivateKeyDer::Pkcs8(certificate.signing_key.serialize_der().into());
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(tls_provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![certificate.cert.der().clone()], key)
         .unwrap();
