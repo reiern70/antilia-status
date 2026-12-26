@@ -35,6 +35,16 @@ a { color: var(--sea); }
 .soft { color: var(--soft); }
 .figure { font-variant-numeric: tabular-nums; }
 
+/* Buttons, and links that look like one. The one that ends a form is `main`. */
+button, .button { display: inline-block; padding: .4rem .8rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--card); color: var(--ink); font: inherit; text-decoration: none; cursor: pointer; }
+:is(button, .button):hover { border-color: var(--sea); }
+:is(button, .button).main { border-color: var(--sea); background: var(--sea); color: var(--card); }
+:is(button, .button).danger { border-color: var(--down); color: var(--down); }
+
+/* The fields of the forms. */
+input:not([type="checkbox"], [type="radio"]), select, textarea { max-width: 100%; padding: .4rem .6rem; border: 1px solid var(--soft); border-radius: .375rem; background: var(--paper); color: inherit; font: inherit; }
+:is(input, select, textarea):is(.bails-invalid, [aria-invalid="true"]) { border-color: var(--down); }
+
 /* States, as text and as the fill of a chart. */
 .up { color: var(--up); fill: var(--up); }
 .partial { color: var(--partial); fill: var(--partial); }
@@ -74,10 +84,6 @@ a { color: var(--sea); }
 .days { display: block; width: 100%; height: 2rem; margin: .5rem 0 .25rem; }
 .ends { display: flex; justify-content: space-between; font-size: .875rem; }
 /* The list of the monitors and their form. */
-.button { display: inline-block; padding: .4rem .8rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--card); color: var(--ink); font: inherit; text-decoration: none; cursor: pointer; }
-.button:hover { border-color: var(--sea); }
-.button.main { border-color: var(--sea); background: var(--sea); color: var(--paper); }
-.button.danger { border-color: var(--down); color: var(--down); }
 summary.button { list-style: none; }
 summary.button::-webkit-details-marker { display: none; }
 .bails-feedback { list-style: none; margin: 0; padding: 0; }
@@ -86,7 +92,6 @@ summary.button::-webkit-details-marker { display: none; }
 .bails-feedback .bails-feedback-warning { border-color: var(--partial); }
 .bails-feedback .bails-feedback-error { border-color: var(--down); }
 .monitors-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .75rem; margin-bottom: 1rem; }
-.monitors-tools input, .monitor-form input:not([type="checkbox"]), .monitor-form select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: .375rem; padding: .4rem .6rem; }
 .monitors { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
 .monitors li { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; gap: .5rem 1rem; align-items: start; }
 .monitors p { margin: 0; }
@@ -104,7 +109,6 @@ summary.button::-webkit-details-marker { display: none; }
 .monitor-form label { display: block; }
 .monitor-form input:not([type="checkbox"]), .monitor-form select { display: block; width: 100%; margin-top: .25rem; }
 .monitor-form small { color: var(--soft); }
-.monitor-form .bails-invalid { border-color: var(--down); }
 @media (max-width: 45rem) {
   .monitors li { grid-template-columns: minmax(0, 1fr); }
 }
@@ -115,9 +119,10 @@ summary.button::-webkit-details-marker { display: none; }
 .maintenance-list p { margin: .25rem 0; overflow-wrap: anywhere; }
 .maintenance-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .maintenance-form label { display: block; }
-.maintenance-form input:not([type="checkbox"]), .maintenance-form select { display: block; width: 100%; font: inherit; padding: .4rem; }
+.maintenance-form input:not([type="checkbox"]), .maintenance-form select { display: block; width: 100%; }
 .maintenance-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; }
-.maintenance-monitors { max-height: 16rem; overflow: auto; }
+/* Half a row shows at the end, so that one sees there are more. */
+.maintenance-monitors { max-height: 17.2rem; overflow: auto; border: 1px solid var(--line); border-radius: .375rem; padding: .25rem .6rem; margin-bottom: 1rem; }
 .maintenance-monitors .bails-choice { display: flex; gap: .5rem; padding: .3rem 0; overflow-wrap: anywhere; }
 
 /* The bars of a list, and the chart of the response times: src/chart.rs. */
@@ -179,8 +184,7 @@ summary.button::-webkit-details-marker { display: none; }
 .incident-form p, .incident-form .incident-messages { margin: 0; }
 .incident-form label { display: grid; gap: .25rem; }
 .incident-form label.check { display: flex; align-items: center; gap: .5rem; }
-.incident-form :is(input[type="text"], select, textarea) { width: 100%; min-width: 0; padding: .5rem; font: inherit; }
-.incident-form button { padding: .5rem 1rem; font: inherit; }
+.incident-form :is(input[type="text"], select, textarea) { width: 100%; min-width: 0; }
 .incident-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
 .incident-list > li { display: flex; flex-wrap: wrap; gap: .25rem 1rem; overflow-wrap: anywhere; }
 .incident-list > li > :is(a:first-child, p, form) { flex-basis: 100%; margin: 0; }
@@ -194,11 +198,7 @@ summary.button::-webkit-details-marker { display: none; }
 main:not(.public) .login { margin: 1.5rem 0 0; }
 .login h2 { font-size: 1.125rem; line-height: 1.2; margin: 0 0 .5rem; }
 .login label { display: block; font-weight: 600; }
-.login input { width: 100%; padding: .5rem; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--soft); border-radius: .25rem; }
-.login input[aria-invalid="true"] { border-color: var(--down); }
-.login button, .signed-in button { min-height: 2.75rem; padding: .5rem 1rem; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--sea); border-radius: .25rem; }
-.login button { width: 100%; color: var(--card); background: var(--sea); }
-.signed-in button { color: var(--sea); background: none; }
+.login input { width: 100%; }
 .login .messages { margin: 0 0 1rem; padding: 0; list-style: none; }
 .login .messages:empty { display: none; }
 .signed-in { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
@@ -215,8 +215,7 @@ main:not(.public) .login { margin: 1.5rem 0 0; }
 .alerts .long { overflow-wrap: anywhere; }
 .alerts .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem 1rem; }
 .alerts .fields label { display: grid; gap: .2rem; align-content: start; }
-.alerts .fields input, .alerts .fields select { width: 100%; font: inherit; padding: .45rem .55rem; }
-.alerts button { font: inherit; padding: .5rem 1.1rem; }
+.alerts .fields input, .alerts .fields select { width: 100%; }
 
 /* The webhooks. */
 .webhook-list, .webhook-messages { list-style: none; margin: 0; padding: 0; }
@@ -231,5 +230,4 @@ main:not(.public) .login { margin: 1.5rem 0 0; }
 .webhook-messages .bails-feedback-warning { color: var(--partial); }
 .webhook-messages .bails-feedback-error { color: var(--down); }
 .webhook-form { max-width: 36rem; }
-.webhook-form input { display: block; width: 100%; font: inherit; padding: .5rem; }
-.webhook-form button { font: inherit; padding: .5rem 1rem; }
+.webhook-form input { display: block; width: 100%; }
