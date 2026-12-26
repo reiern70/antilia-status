@@ -5,10 +5,11 @@
 
 mod channels;
 mod dashboard;
-mod incidents;
+pub mod incidents;
 mod maintenance;
 mod monitors;
 mod results;
+mod steps;
 mod users;
 
 pub use dashboard::Watched;

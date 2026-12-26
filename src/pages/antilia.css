@@ -59,3 +59,73 @@ a { color: var(--sea); }
   .watched-row > .state { grid-column: 1 / -1; }
   .watched-row > .figure { text-align: left; }
 }
+
+/* The bars of a list, and the chart of the response times: src/chart.rs. */
+.bars { display: block; max-width: 100%; }
+.times { display: grid; grid-template-columns: auto 1fr; column-gap: .5rem; font-size: .75rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+/* Its numbers stand at the lines: the plot is 12rem high, and half a number, .5rem, hangs over at each end. */
+.times-scale { display: flex; flex-direction: column; justify-content: space-between; height: 13rem; line-height: 1rem; text-align: right; }
+.times svg { display: block; width: 100%; height: 13rem; margin-top: .5rem; }
+.times path { vector-effect: non-scaling-stroke; }
+.times-grid { stroke: var(--line); stroke-width: 1; }
+.times-area { fill: var(--sea); fill-opacity: .16; }
+.times-line { fill: none; stroke: var(--sea); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.times-step { fill: transparent; }
+.times-step:hover { fill: var(--ink); fill-opacity: .14; }
+.times-labels { grid-column: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin-top: .25rem; }
+.times-labels span { border-left: 1px solid var(--line); padding-left: .25rem; white-space: nowrap; }
+
+/* The page of one monitor. */
+.one-monitor > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
+.one-monitor h1 { margin: 0; overflow-wrap: anywhere; }
+.one-monitor h2 { font-size: 1.125rem; line-height: 1.2; margin: 0 0 .75rem; }
+.one-monitor .state { margin: 0; font-weight: 600; }
+.one-monitor .address { margin: .25rem 0; overflow-wrap: anywhere; }
+.one-monitor section { margin-top: 1rem; }
+.one-monitor ul { list-style: none; margin: 0; padding: 0; }
+.one-monitor .choices { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.25rem 0 1rem; }
+.choices a { display: block; padding: .25rem .75rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); text-decoration: none; }
+.choices a[aria-current] { background: var(--sea); border-color: var(--sea); color: var(--paper); }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 1rem; margin: 0; }
+.numbers dd { margin: 0; font-size: 1.375rem; font-weight: 600; }
+.one-monitor .legend { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .75rem; font-size: .8125rem; }
+.legend span { display: inline-block; width: .75rem; height: .75rem; margin-right: .375rem; border-radius: 2px; }
+.legend .key-line { height: 2px; vertical-align: middle; background: var(--sea); }
+.legend .key-area { background: color-mix(in srgb, var(--sea) 16%, transparent); }
+.legend .key-up { background: var(--up); }
+.legend .key-partial { background: var(--partial); }
+.legend .key-down { background: var(--down); }
+.legend .key-planned { background: var(--planned); }
+.legend .key-none { background: var(--none); }
+.past li { padding: .5rem 0; border-top: 1px solid var(--line); }
+.one-monitor .reason { overflow-wrap: anywhere; }
+.past .reason { display: block; }
+.one-monitor table { width: 100%; border-collapse: collapse; }
+.one-monitor th { text-align: left; color: var(--soft); font-weight: 400; font-size: .875rem; }
+.one-monitor th, .one-monitor td { padding: .375rem .75rem .375rem 0; border-top: 1px solid var(--line); vertical-align: top; }
+.one-monitor td:not(.reason) { white-space: nowrap; }
+@media (max-width: 40rem) {
+  .times-labels span:nth-child(even) { visibility: hidden; }
+  /* A result on two lines: its reason below. */
+  .one-monitor thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .one-monitor tr { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); padding: .375rem 0; }
+  .one-monitor td { border: 0; padding: 0 .75rem 0 0; }
+  .one-monitor td.reason { flex-basis: 100%; }
+}
+/* The incidents: their list, the page of one, and their forms. */
+.incident-messages { list-style: none; margin: 0 0 1rem; padding: 0; color: var(--down); }
+.incident-messages:empty { display: none; }
+.incident-form { display: grid; gap: .75rem; margin: 0 0 1.5rem; }
+.incident-form p, .incident-form .incident-messages { margin: 0; }
+.incident-form label { display: grid; gap: .25rem; }
+.incident-form label.check { display: flex; align-items: center; gap: .5rem; }
+.incident-form :is(input[type="text"], select, textarea) { width: 100%; min-width: 0; padding: .5rem; font: inherit; }
+.incident-form button { padding: .5rem 1rem; font: inherit; }
+.incident-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.incident-list > li { display: flex; flex-wrap: wrap; gap: .25rem 1rem; overflow-wrap: anywhere; }
+.incident-list > li > :is(a:first-child, p, form) { flex-basis: 100%; margin: 0; }
+.incident-note { white-space: pre-wrap; }
+.incident-facts { overflow-wrap: anywhere; }
+.incident-facts dt { color: var(--soft); }
+.incident-facts dd { margin: 0 0 .75rem; }
+.incident-actions, .incident-pages { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0 0 1rem; }
