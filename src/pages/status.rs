@@ -11,20 +11,18 @@ use bails::{
     Component, ComponentExt, Container, DataPage, Label, ListView, Loaded, PageContext, Result, TrustedHtml,
     TrustedLabel, template,
 };
-use chrono::DateTime;
 use tokio::sync::Mutex;
 
 use crate::chart;
-use crate::figures::{self, DayState, Summary};
+use crate::figures::{self, DAY, DayState, Summary};
 use crate::maintenance::PublicMaintenance;
-use crate::pages::{database, store};
+use crate::pages::{database, store, time};
 use crate::store::Store;
 use crate::store::public::{Public, PublicIncident, PublicMonitor, PublicState};
 
 /// How long what the page shows is kept, here and in the caches of the readers.
 const KEPT_FOR: Duration = Duration::from_secs(10);
 const CACHED: &str = "public, max-age=10";
-const DAY: i64 = 24 * 60 * 60 * 1000;
 /// The days of a strip, today among them.
 const DAYS: i64 = 90;
 /// How long before it starts a maintenance is announced.
@@ -178,11 +176,6 @@ fn in_words(days: &[DayState]) -> String {
     })
     .collect();
     format!("The last {} days: {}.", days.len(), parts.join(", "))
-}
-
-/// `26 Dec 2026, 14:05 UTC`, or nothing for a time no calendar has.
-fn time(at: i64) -> String {
-    DateTime::from_timestamp_millis(at).map_or_else(String::new, |at| at.format("%-d %b %Y, %H:%M UTC").to_string())
 }
 
 /// `less than a minute`, `5 min`, `2 h 5 min` or `3 d 4 h`.
@@ -395,9 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn times_and_durations_are_written_short() {
-        assert_eq!(time(1_798_293_900_000), "26 Dec 2026, 14:05 UTC");
-        assert_eq!(time(i64::MAX), "");
+    fn durations_are_written_short() {
         for (minutes, text) in [
             (-5, "less than a minute"),
             (0, "less than a minute"),
