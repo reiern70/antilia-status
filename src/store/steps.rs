@@ -51,9 +51,15 @@ fn sum(start_at: i64, rows: &[Row]) -> Summary {
     let mut sum = Summary::new(start_at);
     let mut times = Vec::with_capacity(rows.len());
     for row in rows {
-        sum.count(row.up, row.millis, row.maintenance);
-        if row.up && !row.maintenance {
-            times.extend(row.millis);
+        sum.checks += 1;
+        if row.maintenance {
+            sum.maintenance += 1;
+        } else if !row.up {
+            sum.failures += 1;
+        } else if let Some(millis) = row.millis {
+            sum.timed += 1;
+            sum.millis_sum += i64::from(millis);
+            times.push(millis);
         }
     }
     sum.millis_p95 = p95(&mut times).map(i64::from);

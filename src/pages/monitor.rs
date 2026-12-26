@@ -1,8 +1,8 @@
 //! One monitor: its response times, uptime and results. Issue #10.
 
 use bails::{
-    Component, ComponentExt, Container, DataPage, Error, ErrorKind, Handle, Label, Link, ListView, Loaded, PageContext,
-    PageLink, Result, TrustedLabel, template,
+    Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext, Handle, Label, Link, ListView,
+    Loaded, PageContext, PageLink, Result, TrustedLabel, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -149,7 +149,7 @@ impl DataPage for MonitorPage {
                 periods: ListView::new(
                     |_: &Shown| (0..Period::ALL.len()).collect::<Vec<_>>(),
                     |n: usize| live::Periods {
-                        choose: Link::new(move |page: &mut Shown, cx| {
+                        choose: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
                             page.period = Period::ALL[n];
                             page.results = RESULTS;
                             cx.add(&LIVE);
@@ -206,7 +206,7 @@ impl DataPage for MonitorPage {
                         }),
                     },
                 ),
-                only_failures: Link::new(|page: &mut Shown, cx| {
+                only_failures: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
                     page.failures_only = !page.failures_only;
                     page.results = RESULTS;
                     cx.add(&LIVE);
@@ -264,7 +264,7 @@ impl DataPage for MonitorPage {
                     ),
                 })
                 .visible_when(|page: &Shown| !page.data().results.is_empty()),
-                more: Link::new(|page: &mut Shown, cx| {
+                more: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
                     page.results = page.results.saturating_add(RESULTS).min(MOST_RESULTS);
                     cx.add(&LIVE);
                 })
@@ -272,11 +272,16 @@ impl DataPage for MonitorPage {
                     page.results < MOST_RESULTS && page.data().results.len() >= page.results as usize
                 }),
             })
-            .on_topic(CHANGED, |page: &mut Shown, cx, changes: Changes| {
-                if changes.all || changes.monitors.contains(&page.id) {
-                    cx.add(&LIVE);
-                }
-            })
+            .on_topic(
+                CHANGED,
+                |page: &mut Shown, cx: &mut EventContext<'_>, changes: Changes| {
+                    if changes.all || changes.monitors.contains(&page.id) {
+                        cx.add(&LIVE);
+                    } else {
+                        cx.keep_page();
+                    }
+                },
+            )
             .handle(LIVE),
         })
     }

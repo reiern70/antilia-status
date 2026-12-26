@@ -114,7 +114,7 @@ pub fn response_times(steps: &[Summary], apart: i64, labels: usize) -> TrustedHt
                 let to = if at == 0 { 'M' } else { 'L' };
                 let _ = write!(line, "{to}{x} {}", y(step.average().unwrap_or(0.0)));
             }
-            area.push_str(&format!("V{PLOT}z"));
+            let _ = write!(area, "V{PLOT}z");
         }
         let _ = write!(
             html,
@@ -289,10 +289,15 @@ mod tests {
         (0..)
             .zip(checks)
             .map(|(n, millis)| {
-                let mut step = Summary::new(n * 60_000);
-                step.count(millis.is_some(), *millis, false);
-                step.millis_p95 = millis.map(i64::from);
-                step
+                let millis = millis.map(i64::from);
+                Summary {
+                    checks: 1,
+                    failures: i64::from(millis.is_none()),
+                    timed: i64::from(millis.is_some()),
+                    millis_sum: millis.unwrap_or(0),
+                    millis_p95: millis,
+                    ..Summary::new(n * 60_000)
+                }
             })
             .collect()
     }
