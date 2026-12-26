@@ -42,6 +42,22 @@ a { color: var(--sea); }
 .none { color: var(--soft); fill: var(--none); }
 .planned { color: var(--planned); fill: var(--planned); }
 
+/* The dashboard. */
+.watched { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.watched-row { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 10rem 5rem 8rem; gap: .25rem 1rem; align-items: center; }
+.watched-row > .figure { text-align: right; }
+.watched-name { display: grid; overflow-wrap: anywhere; }
+/* Shown when the page's connection stays closed, not while it opens. */
+.stopped { color: var(--partial); visibility: hidden; height: 0; margin: 0; animation: stopped 0s 5s forwards; }
+[data-bails-connected] .stopped { display: none; }
+@keyframes stopped { to { visibility: visible; height: auto; margin: 0 0 1rem; } }
+@media (max-width: 45rem) {
+  .watched-row { grid-template-columns: 1fr auto; }
+  .watched-name { grid-column: 1 / -1; grid-row: 1; }
+  .watched-bars { justify-self: end; }
+  .watched-row > .figure:not(:last-child) { text-align: left; }
+}
+
 /* The public status page. */
 .status h2 { font-size: 1.125rem; margin: 2rem 0 .75rem; }
 .status h3 { font-size: 1rem; margin: 0; }
@@ -103,6 +119,7 @@ summary.button::-webkit-details-marker { display: none; }
 .maintenance-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; }
 .maintenance-monitors { max-height: 16rem; overflow: auto; }
 .maintenance-monitors .bails-choice { display: flex; gap: .5rem; padding: .3rem 0; overflow-wrap: anywhere; }
+
 /* The bars of a list, and the chart of the response times: src/chart.rs. */
 .bars { display: block; max-width: 100%; }
 .times { display: grid; grid-template-columns: auto 1fr; column-gap: .5rem; font-size: .75rem; color: var(--soft); font-variant-numeric: tabular-nums; }

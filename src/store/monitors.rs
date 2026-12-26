@@ -13,6 +13,7 @@ pub struct Listed {
     pub monitor: Monitor,
     /// `None` before the first check.
     pub up: Option<bool>,
+    pub failures_in_row: u32,
 }
 
 /// When a monitor that is not paused is to be checked.
@@ -29,8 +30,8 @@ impl Store {
     /// The first `limit` monitors, by name, whose name, address or group holds `text`; any when it is empty.
     pub async fn monitors_with(&self, text: &str, limit: u32) -> Result<Vec<Listed>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT monitor.*, monitor_state.up
-             FROM monitor LEFT JOIN monitor_state ON monitor_state.monitor_id = monitor.id
+            "SELECT monitor.*, monitor_state.up, monitor_state.failures_in_row
+             FROM monitor JOIN monitor_state ON monitor_state.monitor_id = monitor.id
              WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(lower(address), lower(?1))
                  OR instr(lower(public_group), lower(?1))
              ORDER BY name COLLATE NOCASE, id

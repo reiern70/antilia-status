@@ -11,6 +11,7 @@ pub mod monitor;
 pub mod monitor_form;
 pub mod monitors;
 pub mod sign_in;
+pub mod state;
 pub mod status;
 pub mod webhooks;
 
