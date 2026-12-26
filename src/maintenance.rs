@@ -32,3 +32,29 @@ pub struct Maintenance {
 pub async fn is_on(_read: &mut SqliteConnection, _monitor_id: i64, _at: i64) -> Result<bool, sqlx::Error> {
     Ok(false)
 }
+
+/// Stands in for the type of issue #17.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicMaintenance {
+    pub title: String,
+    pub starts_at: i64,
+    pub ends_at: i64,
+    pub zone: String,
+    pub monitors: Vec<String>,
+}
+
+/// Stands in for the type of issue #17.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Period;
+
+impl PublicMaintenance {
+    pub fn period(&self) -> Period {
+        Period
+    }
+}
+
+impl Period {
+    pub fn shown(self, _zone: &str) -> String {
+        String::new()
+    }
+}
