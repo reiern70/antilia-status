@@ -47,7 +47,6 @@ a { color: var(--sea); }
 .watched-row { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 10rem 5rem 8rem; gap: .25rem 1rem; align-items: center; }
 .watched-row > .figure { text-align: right; }
 .watched-name { display: grid; overflow-wrap: anywhere; }
-.watched-bars svg { display: block; width: 100%; height: 1.5rem; }
 /* Shown when the page's connection stays closed, not while it opens. */
 .stopped { color: var(--partial); visibility: hidden; height: 0; margin: 0; animation: stopped 0s 5s forwards; }
 [data-bails-connected] .stopped { display: none; }
@@ -55,9 +54,8 @@ a { color: var(--sea); }
 @media (max-width: 45rem) {
   .watched-row { grid-template-columns: 1fr auto; }
   .watched-name { grid-column: 1 / -1; grid-row: 1; }
-  .watched-bars { grid-column: 1 / -1; }
-  .watched-row > .state { grid-column: 1 / -1; }
-  .watched-row > .figure { text-align: left; }
+  .watched-bars { justify-self: end; }
+  .watched-row > .figure:not(:last-child) { text-align: left; }
 }
 
 /* The bars of a list, and the chart of the response times: src/chart.rs. */
