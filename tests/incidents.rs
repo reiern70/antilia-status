@@ -5,7 +5,7 @@ mod common;
 use antilia_status::checks::CheckResult;
 use antilia_status::incidents::{Incident, IncidentEvent, follow, monitor_paused};
 use antilia_status::monitor::{Kind, Monitor};
-use antilia_status::store::Store;
+use antilia_status::store::{Recorded, Store};
 use common::{monitor, store};
 
 /// Adds a monitor whose incident opens at the third failure.
@@ -199,4 +199,29 @@ async fn the_title_is_the_monitors_own_name_when_it_has_no_public_one() {
     let incident = &incidents(&store).await[0];
     assert_eq!(incident.title, "shop-eu-1 is down");
     assert!(!incident.public);
+}
+
+#[tokio::test]
+async fn recorded_results_open_and_close_it_over_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("antilia.db");
+    let store = Store::open(&path).await.unwrap();
+    let shop = shop(&store).await;
+    for at in [100, 200] {
+        let kept = store.record(&shop, &CheckResult::down(at, "refused")).await.unwrap();
+        assert_eq!(kept, Recorded::Kept(None));
+    }
+    store.pool().close().await;
+
+    // The failures before the restart count.
+    let store = Store::open(&path).await.unwrap();
+    let kept = store.record(&shop, &CheckResult::down(300, "refused")).await.unwrap();
+    assert_eq!(kept, Recorded::Kept(Some(IncidentEvent::Opened)));
+    let kept = store.record(&shop, &CheckResult::down(400, "refused")).await.unwrap();
+    assert_eq!(kept, Recorded::Kept(None));
+    let kept = store.record(&shop, &CheckResult::up(500, 20)).await.unwrap();
+    assert_eq!(kept, Recorded::Kept(Some(IncidentEvent::Closed)));
+    let all = incidents(&store).await;
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0].opened_at, all[0].closed_at), (300, Some(500)));
 }
