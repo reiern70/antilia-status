@@ -54,6 +54,43 @@ input:not([type="checkbox"], [type="radio"]), select, textarea { max-width: 100%
 .none { color: var(--soft); fill: var(--none); }
 .planned { color: var(--planned); fill: var(--planned); }
 
+/* Bails' widgets, in the colors of this page. */
+:root {
+  --antilia-theme-primary: var(--sea);
+  --antilia-theme-primary-dark: var(--sea);
+  --antilia-theme-on-primary: var(--card);
+  --antilia-theme-accent: var(--sea);
+  --antilia-theme-accent-hover: var(--sea);
+  --antilia-theme-text: var(--ink);
+  --antilia-theme-muted: var(--soft);
+  --antilia-theme-surface: var(--card);
+  --antilia-theme-surface-alt: var(--card);
+  --antilia-theme-toolbar: var(--card);
+  --antilia-theme-hover: var(--paper);
+  --antilia-theme-highlight: var(--paper);
+  --antilia-theme-selected: var(--paper);
+  --antilia-theme-border: var(--line);
+  --antilia-theme-page: var(--paper);
+  --antilia-theme-color-scheme: light dark;
+}
+.table-of table.ant-data-table { width: 100%; background: var(--card); border: 1px solid var(--line); border-collapse: collapse; }
+.table-of table.ant-data-table > thead > tr > th { background: var(--card); color: var(--soft); font-weight: 400; font-size: .875rem; text-align: left; }
+.table-of table.ant-data-table :is(th, td) { padding: .5rem .75rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.table-of td.figure { white-space: nowrap; }
+.row-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+@media (max-width: 45rem) {
+  /* A row is a card: what is long takes a line of its own. */
+  .table-of table.ant-data-table, .table-of table.ant-data-table > :is(thead, tbody), .table-of tr.navigation, .table-of tr.navigation > td { display: block; }
+  .table-of table.ant-data-table > thead > tr.ant-data-table-headers { display: flex; flex-wrap: wrap; }
+  .table-of table.ant-data-table > thead > tr.ant-data-table-headers > th { flex: 0 1 auto; border: 0; }
+  /* The headings are there to sort by. */
+  .table-of table.ant-data-table > thead > tr.ant-data-table-headers > th:not([aria-sort]) { display: none; }
+  .table-of .antilia-crud-search-text { max-width: 100%; box-sizing: border-box; }
+  .table-of table.ant-data-table > tbody > tr { display: flex; flex-wrap: wrap; gap: .25rem 1rem; padding: .75rem; border-top: 1px solid var(--line); }
+  .table-of table.ant-data-table > tbody > tr > td { padding: 0; border: 0; }
+  .table-of table.ant-data-table > tbody > tr > td.wide { flex-basis: 100%; }
+}
+
 /* The dashboard. */
 .watched { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .watched-row { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 10rem 5rem 8rem; gap: .25rem 1rem; align-items: center; }

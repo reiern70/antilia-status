@@ -1,30 +1,22 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Monitors · Antilia Status</title></bails:head>
 <h1>Monitors</h1>
-<div aria-live="polite"><ul bails:id="messages"></ul></div>
-<div class="monitors-tools">
-<label>Search <input type="search" bails:id="search"></label>
-<a class="button main" bails:id="add">New monitor</a>
-</div>
+<div bails:id="messages"></div>
+<p><a class="button main" bails:id="add">New monitor</a></p>
 <div bails:id="list">
 <p class="card" bails:id="empty">There are no monitors yet. Add the first one, and it is checked at once.</p>
-<p class="card" bails:id="none">No monitor has that in its name, address or group.</p>
-<ul class="monitors">
-<li class="card" bails:id="rows">
-<p class="monitors-what"><a bails:id="open"><strong bails:id="name">Shop</strong></a>
-<span class="soft" bails:id="address">https://shop.example</span></p>
-<p class="monitors-state"><strong bails:id="state">Up</strong>
-<span class="soft" bails:id="every">Every minute</span></p>
-<div class="monitors-actions">
-<a class="button" bails:id="edit">Edit</a>
-<a href="#" class="button" bails:id="pause">Pause</a>
-<a href="#" class="button" bails:id="resume">Resume</a>
-<details><summary class="button">Delete</summary>
-<p>Its history and its incidents go with it. <a href="#" class="button danger" bails:id="delete">Delete for good</a></p>
-</details>
+<div class="table-of" bails:id="some">
+<table bails:id="table">
+<td bails:id="name" class="wide"><a href="/admin/monitors/{{id}}"><strong>{{name}}</strong></a></td>
+<td bails:id="address" class="wide soft">{{address}}</td>
+<td bails:id="state"><strong class="{{class}}">{{state}}</strong></td>
+<td bails:id="every">{{every}}</td>
+<td bails:id="response" class="figure">{{response}}</td>
+<td bails:id="actions" class="wide"><div class="row-actions"><a class="button" href="/admin/monitors/edit?id={{id}}">Edit</a>
+<a role="button" class="button" data-dt-action="pause">Pause</a>
+<a role="button" class="button" data-dt-action="resume">Resume</a>
+<a role="button" class="button" data-dt-action="delete">Delete</a></div></td>
+</table>
 </div>
-</li>
-</ul>
-<p class="soft" bails:id="more">Only the first monitors are shown. Search for the others.</p>
 </div>
 </bails:extend>

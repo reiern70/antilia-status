@@ -19,6 +19,7 @@ pub mod reports;
 pub mod scheduler;
 pub mod store;
 
+use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::form::FormTextsExt;
 use bails::{App, AppBuilder, Texts};
 
@@ -37,10 +38,14 @@ pub fn now() -> i64 {
 pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
     let texts = Texts::builder()
         .form_texts(&["en"])
+        .widget_texts(&["en"])
+        .add("en", include_str!("pages/texts.ftl"))
         .default_language("en")
         .build()
         .expect("the texts read");
     App::builder()
+        .widgets()
+        .websockets()
         .mount::<pages::status::StatusPage>("/")
         .mount::<pages::sign_in::SignInPage>("/sign-in")
         .mount::<pages::account::AccountPage>("/admin/account")
