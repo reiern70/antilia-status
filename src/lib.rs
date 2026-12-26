@@ -6,6 +6,7 @@
 
 pub mod alerts;
 pub mod bell;
+pub mod blind;
 pub mod chart;
 pub mod checks;
 pub mod config;
