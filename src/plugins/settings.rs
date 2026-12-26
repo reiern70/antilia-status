@@ -27,6 +27,9 @@ pub struct Setting {
     /// What a new monitor starts with, and one that was saved before there was this setting.
     pub starts: Value,
     pub field: Field,
+    /// Whether it says where a check goes. When it changes, the kept secrets are asked for again: else whoever has the
+    /// form open could have them sent to a place of theirs.
+    pub leads: bool,
 }
 
 /// What a setting holds, and its limits.
@@ -40,6 +43,11 @@ pub enum Field {
         example: String,
         /// What else the text must be, for a plugin that is compiled in.
         reads: Option<Reader>,
+    },
+    /// One line of text that no page shows: the form tells only whether one is kept.
+    Secret {
+        /// The most characters.
+        longest: usize,
     },
     Number {
         least: i64,
@@ -59,6 +67,11 @@ impl Setting {
             reads: None,
         };
         Self::new(id, label, Value::Text(String::new()), field)
+    }
+
+    /// A secret of at most `longest` characters.
+    pub fn secret(id: &str, label: &str, longest: usize) -> Self {
+        Self::new(id, label, Value::Text(String::new()), Field::Secret { longest })
     }
 
     /// A whole number within `least..=most`.
@@ -89,6 +102,7 @@ impl Setting {
             required: false,
             starts,
             field,
+            leads: false,
         }
     }
 
@@ -102,6 +116,17 @@ impl Setting {
     pub fn required(mut self) -> Self {
         self.required = true;
         self
+    }
+
+    /// The same setting, which says where a check goes.
+    #[must_use]
+    pub fn leads(mut self) -> Self {
+        self.leads = true;
+        self
+    }
+
+    pub fn is_secret(&self) -> bool {
+        matches!(self.field, Field::Secret { .. })
     }
 
     #[must_use]
@@ -131,7 +156,11 @@ impl Setting {
     /// Whether `value` is one this setting takes, or why not.
     pub fn judge(&self, value: &Value) -> Result<(), String> {
         match (&self.field, value) {
-            (Field::Text { longest, reads, .. }, Value::Text(text)) => {
+            (Field::Text { longest, .. } | Field::Secret { longest }, Value::Text(text)) => {
+                let reads = match &self.field {
+                    Field::Text { reads, .. } => *reads,
+                    _ => None,
+                };
                 if text.trim().is_empty() {
                     return if self.required {
                         Err(format!("{} is required.", self.label))
@@ -251,6 +280,10 @@ impl Settings {
         self.0.get_mut(id)
     }
 
+    pub fn remove(&mut self, id: &str) -> Option<Value> {
+        self.0.remove(id)
+    }
+
     pub fn set(&mut self, id: &str, value: impl Into<Value>) {
         self.0.insert(id.into(), value.into());
     }
@@ -262,10 +295,14 @@ impl Settings {
         self
     }
 
-    /// A JSON object, as the database and a program have them.
+    /// A JSON object, as the database has them.
     pub fn to_json(&self) -> String {
-        let object: serde_json::Map<String, serde_json::Value> = self
-            .0
+        serde_json::Value::Object(self.to_object()).to_string()
+    }
+
+    /// The same, as a program has them.
+    pub fn to_object(&self) -> serde_json::Map<String, serde_json::Value> {
+        self.0
             .iter()
             .map(|(id, value)| {
                 let value = match value {
@@ -275,8 +312,7 @@ impl Settings {
                 };
                 (id.clone(), value)
             })
-            .collect();
-        serde_json::Value::Object(object).to_string()
+            .collect()
     }
 
     /// Reads what [`to_json`](Self::to_json) wrote. The error never repeats a value, which may be a secret.

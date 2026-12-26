@@ -19,6 +19,7 @@ program as it starts, with its name.
 | `ANTILIA_PROXIES` | this machine, when it listens there alone | The IP addresses of the proxy, separated by commas. A network stands for its addresses, at most 256: `172.30.0.0/28`. |
 | `ANTILIA_ALLOWED_NETWORKS` | none | The private networks and addresses the checks and the webhooks may reach, separated by commas: `10.0.0.0/8, fd00::/8, 127.0.0.1`. |
 | `ANTILIA_SECRET` | drawn at the first start, and kept in the data folder | 64 hexadecimal digits that sign the cookies, as `openssl rand -hex 32` draws them. Another one signs everybody out. |
+| `ANTILIA_PLUGINS` | none | The folder of the [plugins](plugins.md) that are programs. |
 | `ANTILIA_LOG` | `info` | What is logged: `error`, `warn`, `info` or `debug`. With `debug` the log holds the addresses that failed, also the secret ones the jobs call: keep it to yourself. |
 
 - Name in `ANTILIA_PROXIES` nothing but the proxy. What it says about where a request came from is believed, and who tries
@@ -26,6 +27,9 @@ program as it starts, with its name.
 - `ANTILIA_ALLOWED_NETWORKS` opens your network to whoever administers the monitors. The addresses of the link itself,
   `169.254.x.x`, and those where clouds tell their machines secrets are opened only one by one, by exactly that address,
   never by a network that holds them, not even `0.0.0.0/0`.
+- A program in the folder that `ANTILIA_PLUGINS` names is run by the server, with the server's rights, and
+  `ANTILIA_ALLOWED_NETWORKS` does not hold it. Install only what you would run yourself, and see
+  [below](#plugins-that-are-programs).
 - Give a file that holds the secret the mode 600.
 
 ## The first administrator
@@ -172,6 +176,37 @@ docker run --name status --volume status:/data --publish 127.0.0.1:3000:3000 \
 In the Compose file the proxy has an address of its own, outside the range
 Docker gives the others from, so that the program knows it.
 
+## Plugins that are programs
+
+[docs/plugins.md](plugins.md) tells what they are, and how to write one. There are none until you name their folder:
+
+- Have the folder and what is in it belong to root, writable by nobody else, so that not even the server may change what
+  it runs. It refuses a file, or a folder on the way to it, that others than its owner may write, or that belongs to
+  somebody else than root and its own user.
+- Keep the folder apart from the data folder.
+- It looks into the folder as it starts: start it again after you add, change or remove one. The log tells which are there
+  and which are refused.
+
+```sh
+sudo install -d -o root -g root -m 755 /usr/local/lib/antilia-status/plugins
+sudo install -o root -g root -m 755 free_space.py /usr/local/lib/antilia-status/plugins/
+```
+
+With systemd, add `Environment=ANTILIA_PLUGINS=/usr/local/lib/antilia-status/plugins` to the unit. With Docker, give the
+folder read-only: `./plugins:/plugins:ro` under `volumes`, and `ANTILIA_PLUGINS: /plugins`. The image has no shell and no
+interpreter, so there a plugin is one static binary; for a script, build an image of your own with what it needs:
+
+```dockerfile
+FROM alpine:3
+RUN apk add --no-cache ca-certificates python3 && install -d -o 65534 -g 65534 -m 700 /data
+COPY --from=antilia-status /antilia-status /antilia-status
+COPY --chown=root:root --chmod=755 plugins/ /plugins/
+USER 65534:65534
+ENV ANTILIA_LISTEN=0.0.0.0:3000 ANTILIA_DATA=/data TMPDIR=/data ANTILIA_PLUGINS=/plugins
+VOLUME /data
+ENTRYPOINT ["/antilia-status"]
+```
+
 ## Health
 
 `/health` answers `200` and `ok` while the program runs and its database answers, `503` when the database does not. It
@@ -190,7 +225,7 @@ In the data folder, which one program at a time may use:
 
 - `antilia-status.db`: the monitors, their results, the incidents and the rest. Back it up with
   `sqlite3 antilia-status.db ".backup copy.db"`, or copy the folder while the program is stopped. The copy holds the
-  secrets of your webhooks.
+  secrets of your webhooks and of your monitors.
 - `sessions.db`: who is signed in, and the open pages. It needs no backup, and may be deleted while the program is
   stopped.
 - `secret`: what signs the cookies, when `ANTILIA_SECRET` is not given.

@@ -64,6 +64,14 @@ impl Store {
         .await
     }
 
+    /// How many monitors are of the plugin `kind`.
+    pub async fn count_monitors_of(&self, kind: &str) -> Result<u64, sqlx::Error> {
+        sqlx::query_scalar("SELECT count(*) FROM monitor WHERE kind = ?")
+            .bind(kind)
+            .fetch_one(self.pool())
+            .await
+    }
+
     /// When each monitor that is not paused is to be checked, the first ones first.
     pub async fn planned(&self) -> Result<Vec<Planned>, sqlx::Error> {
         sqlx::query_as(

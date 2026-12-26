@@ -24,10 +24,20 @@ const PUBLIC_URL: &str = "ANTILIA_PUBLIC_URL";
 const PROXIES: &str = "ANTILIA_PROXIES";
 const ALLOWED_NETWORKS: &str = "ANTILIA_ALLOWED_NETWORKS";
 const SECRET: &str = "ANTILIA_SECRET";
+const PLUGINS: &str = "ANTILIA_PLUGINS";
 const LOG: &str = "ANTILIA_LOG";
 
 /// What a file may set.
-const NAMES: [&str; 7] = [LISTEN, DATA, PUBLIC_URL, PROXIES, ALLOWED_NETWORKS, SECRET, LOG];
+const NAMES: [&str; 8] = [
+    LISTEN,
+    DATA,
+    PUBLIC_URL,
+    PROXIES,
+    ALLOWED_NETWORKS,
+    SECRET,
+    PLUGINS,
+    LOG,
+];
 
 /// The longest file read.
 const FILE_LIMIT: u64 = 64 * 1024;
@@ -48,6 +58,8 @@ pub struct Settings {
     pub proxies: Vec<IpAddr>,
     /// Which addresses the checks may reach.
     pub policy: Policy,
+    /// The folder of the plugins that are programs; without it there are none.
+    pub plugins: Option<PathBuf>,
     /// What is logged, as `tracing_subscriber`'s `EnvFilter` reads it.
     pub log: String,
     /// The variables that look like settings and are none.
@@ -118,6 +130,7 @@ impl Settings {
             proxies,
             policy: Policy::allowing(get(ALLOWED_NETWORKS).unwrap_or_default())
                 .map_err(|error| format!("{ALLOWED_NETWORKS}: {error}"))?,
+            plugins: get(PLUGINS).map(PathBuf::from),
             log: get(LOG).unwrap_or("info").to_owned(),
             unknown,
             secret: get(SECRET)
@@ -149,6 +162,7 @@ impl fmt::Debug for Settings {
             .field("public_url", &self.public_url.as_str())
             .field("proxies", &self.proxies)
             .field("policy", &self.policy)
+            .field("plugins", &self.plugins)
             .field("log", &self.log)
             .field("unknown", &self.unknown)
             .field("secret", &self.secret.map(|_| "…"))
@@ -395,6 +409,7 @@ mod tests {
         assert_eq!(settings.origin(), "http://localhost:3000");
         assert!(settings.proxies.is_empty());
         assert_eq!(settings.log, "info");
+        assert_eq!(settings.plugins, None);
         assert!(settings.unknown.is_empty());
     }
 
