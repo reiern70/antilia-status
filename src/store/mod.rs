@@ -10,6 +10,9 @@ mod monitors;
 mod results;
 mod users;
 
+pub use monitors::Planned;
+pub use results::Recorded;
+
 use std::path::Path;
 use std::time::Duration;
 
