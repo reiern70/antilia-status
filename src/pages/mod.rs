@@ -12,6 +12,7 @@ pub mod monitor_form;
 pub mod monitors;
 pub mod sign_in;
 pub mod status;
+pub mod webhooks;
 
 use bails::{Component, Error, ErrorKind, PageLink, Result, template};
 use serde::{Deserialize, Serialize};

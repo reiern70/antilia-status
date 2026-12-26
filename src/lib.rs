@@ -53,6 +53,8 @@ pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
         .mount::<pages::maintenance::MaintenancePage>("/admin/maintenance")
         .mount::<pages::alerts::AlertsPage>("/admin/alerts")
         .mount_resource::<reports::ReportAddress>("/report/{key}")
+        .mount::<pages::webhooks::WebhooksPage>("/admin/alerts/webhooks")
+        .mount::<pages::webhooks::WebhookFormPage>("/admin/alerts/webhooks/edit")
         .extension(store)
         .extension(bell)
         .extension(pages::status::Kept::default())

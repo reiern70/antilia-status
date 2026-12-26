@@ -214,7 +214,7 @@ impl Store {
         Ok(())
     }
 
-    /// What an alert of `event` tells of the incident.
+    /// What an alert of `event` tells of the incident, without its link, which the queue adds.
     pub async fn alert(&self, incident_id: i64, event: IncidentEvent) -> Result<Option<Alert>, sqlx::Error> {
         #[derive(sqlx::FromRow)]
         struct Told {
@@ -233,6 +233,7 @@ impl Store {
             incident: told.incident,
             monitor: told.monitor,
             test: false,
+            link: None,
         }))
     }
 

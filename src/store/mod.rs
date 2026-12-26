@@ -12,6 +12,7 @@ mod reports;
 mod results;
 mod steps;
 mod users;
+mod webhooks;
 
 pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
 pub use channels::{Delivery, Waiting};

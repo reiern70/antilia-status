@@ -18,6 +18,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
+/// Where the site is, for the links.
+const ORIGIN: &str = "https://status.example.com";
+
 /// A mail server that keeps what it is told.
 #[derive(Clone, Default)]
 struct Mailbox {
@@ -137,7 +140,12 @@ async fn alert(store: &Store, incident: i64, event: antilia_status::incidents::I
 
 /// The queue's loop, which stops with the test.
 fn send_alerts(store: &Store, bell: &Bell) -> JoinHandle<()> {
-    tokio::spawn(queue::send_alerts(store.clone(), Checker::default(), bell.clone()))
+    tokio::spawn(queue::send_alerts(
+        store.clone(),
+        Checker::default(),
+        bell.clone(),
+        ORIGIN.into(),
+    ))
 }
 
 /// The alerts, the oldest first, once `ready` says they are as the test waits for.
@@ -186,6 +194,10 @@ async fn each_address_is_told_once_that_it_opened_and_that_it_closed() {
     let _second = send_alerts(&store, &bell);
     bell.alerts_waiting();
     sleep(Duration::from_millis(200)).await;
+    let link = format!("{ORIGIN}/admin/incidents/{incident}");
+    for email in mailbox.emails.lock().unwrap().iter() {
+        assert!(email.lines().any(|line| line == link), "{email}");
+    }
     let mut subjects = mailbox.subjects();
     subjects.sort();
     assert_eq!(

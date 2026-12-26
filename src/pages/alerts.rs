@@ -3,7 +3,7 @@
 use bails::form::{Length, Range, ValidationError};
 use bails::{
     BoxFuture, Button, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext, FeedbackPanel, Form,
-    InState, Label, Link, ListView, Loaded, PageContext, PasswordField, Result, TextField, lens, template,
+    InState, Label, Link, ListView, Loaded, PageContext, PageLink, PasswordField, Result, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,7 @@ use crate::bell::Bell;
 use crate::checks::Checker;
 use crate::incidents::IncidentEvent;
 use crate::monitor::Unreadable;
+use crate::pages::webhooks::WebhooksPage;
 use crate::pages::{admin_layout, database, store, time};
 use crate::store::Delivery;
 
@@ -82,6 +83,7 @@ impl DataPage for AlertsPage {
     fn build(_page: &Shown) -> Box<dyn Component<Shown>> {
         Box::new(AlertsView {
             layout: admin_layout(),
+            webhooks: PageLink::to::<WebhooksPage>(|_: &Shown| ()),
             messages: FeedbackPanel::new(),
             none: Container::empty().visible_when(|page: &Shown| page.data().emails.is_empty()),
             emails: ListView::new(

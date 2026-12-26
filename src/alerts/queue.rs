@@ -61,6 +61,7 @@ pub fn test_alert() -> Alert {
         },
         monitor: None,
         test: true,
+        link: None,
     }
 }
 
@@ -72,13 +73,14 @@ pub async fn send_now(store: &Store, checker: &Checker, channel: &Channel, alert
     }
 }
 
-/// Sends the alerts that wait, and again those that failed, without end.
-pub async fn send_alerts(store: Store, checker: Checker, bell: Bell) {
+/// Sends the alerts that wait, and again those that failed, without end. Their links begin with `origin`, the address
+/// of the site without a slash at its end, as `https://status.example.com`.
+pub async fn send_alerts(store: Store, checker: Checker, bell: Bell, origin: String) {
     let mut sending = JoinSet::new();
     // The channel each task tells.
     let mut busy = HashMap::new();
     loop {
-        let wait = match begin_due(&store, &checker, &mut sending, &mut busy).await {
+        let wait = match begin_due(&store, &checker, &origin, &mut sending, &mut busy).await {
             Ok(wait) => wait,
             Err(error) => {
                 tracing::error!("the alerts that wait could not be read: {error}");
@@ -106,6 +108,7 @@ pub async fn send_alerts(store: Store, checker: Checker, bell: Bell) {
 async fn begin_due(
     store: &Store,
     checker: &Checker,
+    origin: &str,
     sending: &mut JoinSet<()>,
     busy: &mut HashMap<Id, i64>,
 ) -> Result<Duration, sqlx::Error> {
@@ -124,23 +127,23 @@ async fn begin_due(
             continue;
         }
         let channel = waiting.channel_id;
-        let task = sending.spawn(attempt(store.clone(), checker.clone(), waiting));
+        let task = sending.spawn(attempt(store.clone(), checker.clone(), origin.to_owned(), waiting));
         busy.insert(task.id(), channel);
     }
     Ok(wait)
 }
 
 /// Tries once to send what waits, and records how it went.
-async fn attempt(store: Store, checker: Checker, waiting: Waiting) {
+async fn attempt(store: Store, checker: Checker, origin: String, waiting: Waiting) {
     let id = waiting.id;
-    if let Err(error) = try_attempt(&store, &checker, waiting).await {
+    if let Err(error) = try_attempt(&store, &checker, &origin, waiting).await {
         tracing::error!("alert {id} could not be read or counted: {error}");
         // It is due still: its channel stays busy for a while, so that the loop does not spin.
         sleep(AFTER_AN_ERROR).await;
     }
 }
 
-async fn try_attempt(store: &Store, checker: &Checker, waiting: Waiting) -> Result<(), sqlx::Error> {
+async fn try_attempt(store: &Store, checker: &Checker, origin: &str, waiting: Waiting) -> Result<(), sqlx::Error> {
     let done = usize::try_from(waiting.attempts).unwrap_or(usize::MAX);
     if done > PAUSES.len() {
         let error = "The program stopped while it was sending it.";
@@ -155,9 +158,10 @@ async fn try_attempt(store: &Store, checker: &Checker, waiting: Waiting) -> Resu
     let Some(channel) = store.channel(waiting.channel_id).await? else {
         return Ok(());
     };
-    let Some(alert) = store.alert(waiting.incident_id, waiting.event).await? else {
+    let Some(mut alert) = store.alert(waiting.incident_id, waiting.event).await? else {
         return Ok(());
     };
+    alert.link = Some(format!("{origin}/admin/incidents/{}", waiting.incident_id));
     match send_now(store, checker, &channel, &alert).await {
         Ok(()) => {
             // Until this is recorded the alert would be sent again, so there is nothing better to do than to insist.
