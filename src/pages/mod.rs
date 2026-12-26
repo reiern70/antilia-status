@@ -4,6 +4,7 @@
 pub mod account;
 pub mod alerts;
 pub mod dashboard;
+pub mod favicon;
 pub mod incident;
 pub mod incidents;
 pub mod maintenance;
