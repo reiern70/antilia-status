@@ -79,9 +79,9 @@ a { color: var(--sea); }
 .legend .key-down { background: var(--down); }
 .legend .key-planned { background: var(--planned); }
 .legend .key-none { background: var(--none); }
-.incidents li { padding: .5rem 0; border-top: 1px solid var(--line); }
+.past li { padding: .5rem 0; border-top: 1px solid var(--line); }
 .one-monitor .reason { overflow-wrap: anywhere; }
-.incidents .reason { display: block; }
+.past .reason { display: block; }
 .one-monitor table { width: 100%; border-collapse: collapse; }
 .one-monitor th { text-align: left; color: var(--soft); font-weight: 400; font-size: .875rem; }
 .one-monitor th, .one-monitor td { padding: .375rem .75rem .375rem 0; border-top: 1px solid var(--line); vertical-align: top; }
@@ -94,3 +94,20 @@ a { color: var(--sea); }
   .one-monitor td { border: 0; padding: 0 .75rem 0 0; }
   .one-monitor td.reason { flex-basis: 100%; }
 }
+/* The incidents: their list, the page of one, and their forms. */
+.incident-messages { list-style: none; margin: 0 0 1rem; padding: 0; color: var(--down); }
+.incident-messages:empty { display: none; }
+.incident-form { display: grid; gap: .75rem; margin: 0 0 1.5rem; }
+.incident-form p, .incident-form .incident-messages { margin: 0; }
+.incident-form label { display: grid; gap: .25rem; }
+.incident-form label.check { display: flex; align-items: center; gap: .5rem; }
+.incident-form :is(input[type="text"], select, textarea) { width: 100%; min-width: 0; padding: .5rem; font: inherit; }
+.incident-form button { padding: .5rem 1rem; font: inherit; }
+.incident-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.incident-list > li { display: flex; flex-wrap: wrap; gap: .25rem 1rem; overflow-wrap: anywhere; }
+.incident-list > li > :is(a:first-child, p, form) { flex-basis: 100%; margin: 0; }
+.incident-note { white-space: pre-wrap; }
+.incident-facts { overflow-wrap: anywhere; }
+.incident-facts dt { color: var(--soft); }
+.incident-facts dd { margin: 0 0 .75rem; }
+.incident-actions, .incident-pages { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0 0 1rem; }

@@ -4,7 +4,7 @@
 //! the middle because another one wrote meanwhile.
 
 mod channels;
-mod incidents;
+pub mod incidents;
 mod maintenance;
 mod monitors;
 mod results;
