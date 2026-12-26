@@ -4,11 +4,18 @@
 //! the middle because another one wrote meanwhile.
 
 mod channels;
-mod incidents;
+pub mod incidents;
 mod maintenance;
 mod monitors;
+pub mod public;
+mod reports;
 mod results;
+mod steps;
 mod users;
+mod webhooks;
+
+pub use channels::{Delivery, Waiting};
+pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
 
 use std::path::Path;
 use std::time::Duration;
@@ -16,10 +23,14 @@ use std::time::Duration;
 use sqlx::sqlite::{Sqlite, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{SqlitePool, Transaction};
 
+pub use monitors::{Listed, Planned};
+pub use results::{Keep, MonitorState, Recorded, Span, StoredResult, remove_old_history};
+
 /// The database. Clones share its connections.
 #[derive(Clone, Debug)]
 pub struct Store {
     pool: SqlitePool,
+    stamps: users::Stamps,
 }
 
 impl Store {
@@ -37,7 +48,8 @@ impl Store {
             .connect_with(options)
             .await?;
         sqlx::migrate!().run(&pool).await?;
-        Ok(Self { pool })
+        let stamps = users::Stamps::read(&pool).await?;
+        Ok(Self { pool, stamps })
     }
 
     /// The connections, for a query that only reads, or a single one that writes.

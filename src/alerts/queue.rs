@@ -1,20 +1,179 @@
 //! The alerts to send, kept in the database until they are sent. Issue #13 owns it, its loop too.
+//!
+//! An alert that fails is tried again after each of the [`PAUSES`], then given up. An attempt is counted, and the next
+//! one set, before it begins: a stop of the program in the middle loses no alert, and one that makes it stop is given
+//! up in the end. Only a stop between the sending and its record repeats one, and an email keeps its id then.
+
+use std::collections::HashMap;
+use std::time::Duration;
 
 use sqlx::SqliteConnection;
+use tokio::task::{Id, JoinSet};
+use tokio::time::sleep;
 
+use crate::alerts::{Alert, Channel, ChannelKind, email, webhook};
 use crate::bell::Bell;
-use crate::checks::reach::Policy;
-use crate::incidents::IncidentEvent;
-use crate::store::Store;
+use crate::checks::Checker;
+use crate::incidents::{Incident, IncidentEvent};
+use crate::now;
+use crate::store::{Store, Waiting};
+
+/// The minutes from each attempt to the next, about 16 hours in all.
+const PAUSES: [i64; 9] = [1, 2, 5, 15, 30, 60, 120, 240, 480];
+
+/// How many channels are told at once. Each gets one alert at a time.
+const AT_ONCE: usize = 8;
+
+/// The longest the loop waits to look again, as the clock may be set meanwhile.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// How long the loop leaves a database that failed alone.
+const AFTER_AN_ERROR: Duration = Duration::from_secs(5);
 
 /// Writes an alert of `event` for each enabled channel. `incidents::follow` calls it within its transaction.
-pub async fn add(_write: &mut SqliteConnection, _incident_id: i64, _event: IncidentEvent) -> Result<(), sqlx::Error> {
+pub async fn add(write: &mut SqliteConnection, incident_id: i64, event: IncidentEvent) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO delivery (channel_id, incident_id, event, next_attempt_at)
+         SELECT id, ?, ?, ? FROM channel WHERE enabled
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(incident_id)
+    .bind(event)
+    .bind(now())
+    .execute(write)
+    .await?;
     Ok(())
 }
 
-/// Sends the alerts that wait, and again those that failed, without end.
-pub async fn send_alerts(_store: Store, _policy: Policy, bell: Bell) {
-    loop {
-        bell.wait_for_alerts().await;
+/// An alert that tries a channel.
+pub fn test_alert() -> Alert {
+    Alert {
+        event: IncidentEvent::Opened,
+        incident: Incident {
+            id: 0,
+            monitor_id: None,
+            title: "Test".into(),
+            reason: None,
+            by_hand: true,
+            public: false,
+            opened_at: now(),
+            closed_at: None,
+        },
+        monitor: None,
+        test: true,
+        link: None,
     }
+}
+
+/// Sends `alert` to `channel` once, now. The error is in plain words, for the administrator.
+pub async fn send_now(store: &Store, checker: &Checker, channel: &Channel, alert: &Alert) -> Result<(), String> {
+    match channel.kind {
+        ChannelKind::Email => email::send(store, channel, alert).await,
+        ChannelKind::Webhook => webhook::send(checker, channel, alert).await,
+    }
+}
+
+/// Sends the alerts that wait, and again those that failed, without end. Their links begin with `origin`, the address
+/// of the site without a slash at its end, as `https://status.example.com`.
+pub async fn send_alerts(store: Store, checker: Checker, bell: Bell, origin: String) {
+    let mut sending = JoinSet::new();
+    // The channel each task tells.
+    let mut busy = HashMap::new();
+    loop {
+        let wait = match begin_due(&store, &checker, &origin, &mut sending, &mut busy).await {
+            Ok(wait) => wait,
+            Err(error) => {
+                tracing::error!("the alerts that wait could not be read: {error}");
+                AFTER_AN_ERROR
+            }
+        };
+        tokio::select! {
+            Some(ended) = sending.join_next_with_id() => {
+                let id = match ended {
+                    Ok((id, ())) => id,
+                    Err(error) => {
+                        tracing::error!("an alert's task failed: {error}");
+                        error.id()
+                    }
+                };
+                busy.remove(&id);
+            }
+            () = bell.wait_for_alerts() => {}
+            () = sleep(wait) => {}
+        }
+    }
+}
+
+/// Begins to send the first alert that is due of each channel that is not busy; gives how long to wait for the next.
+async fn begin_due(
+    store: &Store,
+    checker: &Checker,
+    origin: &str,
+    sending: &mut JoinSet<()>,
+    busy: &mut HashMap<Id, i64>,
+) -> Result<Duration, sqlx::Error> {
+    let mut wait = LONGEST_WAIT;
+    for waiting in store.first_deliveries().await? {
+        // When a task ends, the loop looks again.
+        if busy.len() >= AT_ONCE {
+            break;
+        }
+        if busy.values().any(|channel| *channel == waiting.channel_id) {
+            continue;
+        }
+        let left = waiting.next_attempt_at - now();
+        if left > 0 {
+            wait = wait.min(Duration::from_millis(left.unsigned_abs()));
+            continue;
+        }
+        let channel = waiting.channel_id;
+        let task = sending.spawn(attempt(store.clone(), checker.clone(), origin.to_owned(), waiting));
+        busy.insert(task.id(), channel);
+    }
+    Ok(wait)
+}
+
+/// Tries once to send what waits, and records how it went.
+async fn attempt(store: Store, checker: Checker, origin: String, waiting: Waiting) {
+    let id = waiting.id;
+    if let Err(error) = try_attempt(&store, &checker, &origin, waiting).await {
+        tracing::error!("alert {id} could not be read or counted: {error}");
+        // It is due still: its channel stays busy for a while, so that the loop does not spin.
+        sleep(AFTER_AN_ERROR).await;
+    }
+}
+
+async fn try_attempt(store: &Store, checker: &Checker, origin: &str, waiting: Waiting) -> Result<(), sqlx::Error> {
+    let done = usize::try_from(waiting.attempts).unwrap_or(usize::MAX);
+    if done > PAUSES.len() {
+        let error = "The program stopped while it was sending it.";
+        return store.delivery_failed(waiting.id, error, true).await;
+    }
+    let last = done == PAUSES.len();
+    let pause = PAUSES[done.min(PAUSES.len() - 1)];
+    // Gone, with its channel or its incident, or given up as the channel was turned off.
+    if !store.count_attempt(waiting.id, now() + pause * 60_000).await? {
+        return Ok(());
+    }
+    let Some(channel) = store.channel(waiting.channel_id).await? else {
+        return Ok(());
+    };
+    let Some(mut alert) = store.alert(waiting.incident_id, waiting.event).await? else {
+        return Ok(());
+    };
+    alert.link = Some(format!("{origin}/admin/incidents/{}", waiting.incident_id));
+    match send_now(store, checker, &channel, &alert).await {
+        Ok(()) => {
+            // Until this is recorded the alert would be sent again, so there is nothing better to do than to insist.
+            while let Err(error) = store.delivery_sent(waiting.id, now()).await {
+                tracing::error!("alert {} was sent, which could not be recorded: {error}", waiting.id);
+                sleep(AFTER_AN_ERROR).await;
+            }
+        }
+        Err(error) => {
+            tracing::warn!("alert {} failed, attempt {}: {error}", waiting.id, done + 1);
+            store.delivery_failed(waiting.id, &error, last).await?;
+        }
+    }
+    Ok(())
 }

@@ -11,6 +11,7 @@ pub mod checks;
 pub mod config;
 pub mod figures;
 pub mod incidents;
+pub mod login;
 pub mod maintenance;
 pub mod monitor;
 pub mod pages;
@@ -22,6 +23,8 @@ use bails::form::FormTextsExt;
 use bails::{App, AppBuilder, Texts};
 
 use crate::bell::Bell;
+use crate::checks::Checker;
+use crate::login::{Login, Rule, Visit};
 use crate::store::Store;
 
 /// The time now, in milliseconds since the Unix epoch, as the database keeps every time.
@@ -29,8 +32,9 @@ pub fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The application over `store`, whose pages ring `bell` when they change something. The caller sets its mode.
-pub fn app(store: Store, bell: Bell) -> AppBuilder {
+/// The application over `store`, whose pages ring `bell` when they change something, and try a monitor or a webhook with
+/// `checker` and its policy. The caller sets its mode.
+pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
     let texts = Texts::builder()
         .form_texts(&["en"])
         .default_language("en")
@@ -48,7 +52,16 @@ pub fn app(store: Store, bell: Bell) -> AppBuilder {
         .mount::<pages::incident::IncidentPage>("/admin/incidents/{id}")
         .mount::<pages::maintenance::MaintenancePage>("/admin/maintenance")
         .mount::<pages::alerts::AlertsPage>("/admin/alerts")
+        .mount_resource::<reports::ReportAddress>("/report/{key}")
+        .mount::<pages::webhooks::WebhooksPage>("/admin/alerts/webhooks")
+        .mount::<pages::webhooks::WebhookFormPage>("/admin/alerts/webhooks/edit")
         .extension(store)
         .extension(bell)
+        .extension(pages::status::Kept::default())
+        .extension(Login::default())
+        .session::<Visit>()
+        .access_rule(Rule)
+        .sign_in_page::<pages::sign_in::SignInPage>(())
+        .extension(checker)
         .texts(texts)
 }

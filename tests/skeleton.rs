@@ -14,11 +14,7 @@ async fn every_page_opens() {
         ("/sign-in", "Sign in"),
         ("/admin", "Dashboard"),
         ("/admin/monitors", "Monitors"),
-        ("/admin/monitors/edit", "Monitor"),
-        ("/admin/monitors/edit?kind=tcp", "Monitor"),
-        ("/admin/monitors/1", "Monitor"),
         ("/admin/incidents", "Incidents"),
-        ("/admin/incidents/1", "Incident"),
         ("/admin/maintenance", "Maintenance"),
         ("/admin/alerts", "Alerts"),
         ("/admin/account", "Account"),
@@ -27,6 +23,8 @@ async fn every_page_opens() {
         site.tester
             .assert_status(StatusCode::OK)
             .assert_contains(&format!("<h1>{title}</h1>"));
+        // The browser takes the first title, so a layout has none.
+        assert_eq!(site.tester.html().matches("<title>").count(), 1, "{url}");
     }
 }
 

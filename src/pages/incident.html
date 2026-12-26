@@ -1,4 +1,50 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Incident · Antilia Status</title></bails:head>
-<h1>Incident</h1>
+<p><a bails:id="all">All incidents</a></p>
+<div bails:id="incident">
+<ul bails:id="messages" class="incident-messages"></ul>
+<div bails:id="facts">
+<h1 bails:id="title">Shop is down</h1>
+<dl class="incident-facts">
+<div><dt>State</dt><dd><span bails:id="state">Open</span> <span bails:id="when" class="figure">since 2026-12-26 14:05 UTC</span></dd></div>
+<div bails:enclosure="monitor"><dt>Monitor</dt><dd><a bails:id="monitor"><span bails:id="name">Shop</span></a></dd></div>
+<div bails:enclosure="reason"><dt>Reason, for you alone</dt><dd bails:id="reason">The answer was 503.</dd></div>
+<div><dt>Opened by</dt><dd bails:id="opener">The checks</dd></div>
+<div><dt>Public page</dt><dd bails:id="public">Shown</dd></div>
+</dl>
+</div>
+<div bails:id="actions" class="incident-actions">
+<a href="#" bails:id="change">Change the title or who sees it</a>
+<a href="#" bails:id="close">Close the incident</a>
+<span bails:id="confirm">Is it over? <a href="#" bails:id="yes">Yes, close it</a> <a href="#" bails:id="no">No</a></span>
+</div>
+<form bails:id="settings" class="card incident-form">
+<ul bails:id="messages" class="incident-messages"></ul>
+<label>Title <input type="text" bails:id="title"></label>
+<label class="check"><input type="checkbox" bails:id="public"> Show it on the public page</label>
+<p><button bails:id="save">Save</button> <button bails:id="cancel">Cancel</button></p>
+</form>
+<h2>Notes for your users</h2>
+<form bails:id="add" class="card incident-form">
+<ul bails:id="messages" class="incident-messages"></ul>
+<label>New note <textarea bails:id="note" rows="4"></textarea></label>
+<p><button bails:id="save">Add the note</button></p>
+</form>
+<div bails:id="notes">
+<p bails:id="none" class="soft">There are no notes.</p>
+<ul class="incident-list">
+<li bails:id="rows" class="card">
+<span bails:id="written" class="soft figure">2026-12-26 14:05 UTC</span>
+<p bails:id="text" class="incident-note">We are looking into it.</p>
+<p bails:id="actions" class="incident-actions"><a href="#" bails:id="change">Change</a> <a href="#" bails:id="delete">Delete</a></p>
+<p bails:id="confirm" class="incident-actions">Delete the note? <a href="#" bails:id="yes">Yes, delete it</a> <a href="#" bails:id="no">No</a></p>
+<form bails:id="form" class="incident-form">
+<ul bails:id="messages" class="incident-messages"></ul>
+<label>Note <textarea bails:id="note" rows="4"></textarea></label>
+<p><button bails:id="save">Save</button> <button bails:id="cancel">Cancel</button></p>
+</form>
+</li>
+</ul>
+</div>
+</div>
 </bails:extend>

@@ -1,6 +1,7 @@
 //! What a monitor checks, and how its settings are read.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
@@ -65,16 +66,21 @@ pub struct Monitor {
 impl Monitor {
     /// The settings a new monitor starts from.
     pub fn new(kind: Kind) -> Self {
+        // A job is a daily one until said otherwise, and a report that does not come tells enough at once.
+        let (interval_s, timeout_s, failures_to_open) = match kind {
+            Kind::Report => (24 * 60 * 60, 60 * 60, 1),
+            Kind::Http | Kind::Tcp | Kind::Dns => (60, 10, 3),
+        };
         Self {
             id: 0,
             revision: 0,
             name: String::new(),
             kind,
             address: String::new(),
-            interval_s: 60,
-            timeout_s: 10,
+            interval_s,
+            timeout_s,
             paused: false,
-            failures_to_open: 3,
+            failures_to_open,
             method: "GET".into(),
             statuses: "200-299".into(),
             contains: String::new(),
@@ -135,6 +141,40 @@ pub fn port_address(text: &str) -> Result<(Host, u16), Unreadable> {
     match port.parse() {
         Ok(port) if port != 0 => Ok((host, port)),
         _ => Err(wrong),
+    }
+}
+
+/// Reads the address of a DNS monitor, a name as `example.com`. One in another script is given as DNS writes it, `xn--…`.
+pub fn dns_name(text: &str) -> Result<String, Unreadable> {
+    let wrong = Unreadable("Write a name alone, as example.com.");
+    let name = match Host::parse(text.trim()) {
+        Ok(Host::Domain(name)) => name,
+        Ok(_) => return Err(Unreadable("Write a name, as example.com, not an IP address.")),
+        Err(_) => return Err(wrong),
+    };
+    // A dot at the end says that the name is whole.
+    let labels = name.strip_suffix('.').unwrap_or(&name);
+    let readable = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    if labels.len() <= 253 && labels.split('.').all(readable) {
+        Ok(name)
+    } else {
+        Err(wrong)
+    }
+}
+
+/// Reads the address a DNS monitor's name must resolve to; `None` when any will do.
+pub fn expected_ip(text: &str) -> Result<Option<IpAddr>, Unreadable> {
+    match text.trim() {
+        "" => Ok(None),
+        text => text
+            .parse()
+            .map(|address: IpAddr| Some(address.to_canonical()))
+            .map_err(|_| Unreadable("Write one IP address, as 192.0.2.1 or 2001:db8::1, or nothing.")),
     }
 }
 
@@ -209,6 +249,41 @@ mod tests {
             "a b:22",
         ] {
             assert!(port_address(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_dns_name_is_a_name_alone() {
+        assert_eq!(dns_name(" Example.com "), Ok("example.com".into()));
+        assert_eq!(dns_name("example.com."), Ok("example.com.".into()));
+        assert_eq!(dns_name("münchen.example"), Ok("xn--mnchen-3ya.example".into()));
+        assert!(dns_name("localhost").is_ok() && dns_name("_a.example.com").is_ok());
+        let (long_label, long_name) = ("a".repeat(64), "a.".repeat(127) + "a");
+        for wrong in [
+            "",
+            ".",
+            "a..b",
+            "a b",
+            "*.example.com",
+            "example.com:53",
+            "https://example.com",
+            "192.0.2.1",
+            "[::1]",
+            &long_label,
+            &long_name,
+        ] {
+            assert!(dns_name(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn an_expected_address_is_one_or_none() {
+        assert_eq!(expected_ip(" "), Ok(None));
+        assert_eq!(expected_ip(" 192.0.2.1 "), Ok(Some("192.0.2.1".parse().unwrap())));
+        assert_eq!(expected_ip("::ffff:192.0.2.1"), Ok(Some("192.0.2.1".parse().unwrap())));
+        assert!(matches!(expected_ip("2001:db8::1"), Ok(Some(IpAddr::V6(_)))));
+        for wrong in ["example.com", "192.0.2", "192.0.2.1, 192.0.2.2", "192.0.2.0/24"] {
+            assert!(expected_ip(wrong).is_err(), "{wrong}");
         }
     }
 
