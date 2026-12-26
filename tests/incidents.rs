@@ -134,9 +134,9 @@ async fn one_opened_by_hand_is_not_of_the_checks() {
     assert_eq!(up(&store, &shop, 100).await, None);
     assert_eq!(down(&store, &shop, 300, 3).await, Some(IncidentEvent::Opened));
     assert_eq!(up(&store, &shop, 400).await, Some(IncidentEvent::Closed));
-    monitor_paused(&mut store.write().await.unwrap(), shop.id, 500)
-        .await
-        .unwrap();
+    let mut write = store.write().await.unwrap();
+    monitor_paused(&mut write, shop.id, 500).await.unwrap();
+    write.commit().await.unwrap();
     let closed: Vec<_> = incidents(&store).await.iter().map(|one| one.closed_at).collect();
     assert_eq!(closed, [None, Some(400)]);
 }
