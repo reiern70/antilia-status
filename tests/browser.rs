@@ -250,7 +250,11 @@ async fn every_page_fits_its_window() {
         for path in &pages {
             tab.open(path).await;
             assert_eq!(tab.eval::<String>("location.pathname + location.search").await, *path);
-            assert_eq!(tab.eval::<i64>("screen.width").await, window.0, "{path}");
+            assert_eq!(
+                tab.eval::<i64>("document.documentElement.clientWidth").await,
+                window.0,
+                "{path}"
+            );
             wide.append(&mut tab.too_wide().await);
         }
     }
