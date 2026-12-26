@@ -7,6 +7,8 @@ use bails::push::TopicOf;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
+use crate::store::Recorded;
+
 /// What the pages that show monitors and incidents subscribe to.
 pub const CHANGED: TopicOf<Changes> = TopicOf::new("changed");
 
@@ -50,6 +52,19 @@ impl Bell {
         });
     }
 
+    /// A result of the monitor `id` was recorded, or not: the pages are told, and whoever sends the alerts when it
+    /// opened or closed an incident.
+    pub fn recorded(&self, id: i64, recorded: Recorded) {
+        let Recorded::Kept(event) = recorded else {
+            return;
+        };
+        self.result_of(id);
+        if event.is_some() {
+            self.changed();
+            self.alerts_waiting();
+        }
+    }
+
     fn tell(&self, change: impl FnOnce(&mut Changes)) {
         change(&mut self.0.changes.lock().unwrap_or_else(PoisonError::into_inner));
         self.0.changed.notify_one();
@@ -74,5 +89,29 @@ impl Bell {
     /// Waits until there are alerts to send.
     pub async fn wait_for_alerts(&self) {
         self.0.alerts.notified().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::incidents::IncidentEvent;
+
+    #[tokio::test]
+    async fn a_result_tells_the_pages_and_an_incident_the_alerts_too() {
+        let bell = Bell::default();
+        bell.recorded(7, Recorded::Stale);
+        bell.recorded(8, Recorded::Kept(None));
+        let changes = bell.wait_for_changes().await;
+        assert_eq!((changes.monitors, changes.all), ([8].into(), false));
+
+        bell.recorded(9, Recorded::Kept(Some(IncidentEvent::Opened)));
+        let changes = bell.wait_for_changes().await;
+        assert_eq!((changes.monitors, changes.all), ([9].into(), true));
+        assert!(timeout(Duration::from_secs(1), bell.wait_for_alerts()).await.is_ok());
     }
 }

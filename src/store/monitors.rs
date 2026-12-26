@@ -2,7 +2,8 @@
 
 use sqlx::SqliteConnection;
 
-use crate::monitor::Monitor;
+use crate::monitor::{Kind, Monitor};
+use crate::state::State;
 use crate::store::Store;
 use crate::{incidents, now};
 
@@ -13,8 +14,10 @@ pub struct Listed {
     pub monitor: Monitor,
     /// `None` before the first check.
     pub up: Option<bool>,
-    pub failures_in_row: u32,
+    /// The response time of its last check.
     pub millis: Option<u32>,
+    #[sqlx(skip)]
+    pub state: State,
 }
 
 /// When a monitor that is not paused is to be checked.
@@ -30,8 +33,8 @@ pub struct Planned {
 impl Store {
     /// The first `limit` monitors, by name, whose name, address or group holds `text`; any when it is empty.
     pub async fn monitors_with(&self, text: &str, limit: u32) -> Result<Vec<Listed>, sqlx::Error> {
-        sqlx::query_as(
-            "SELECT monitor.*, monitor_state.up, monitor_state.failures_in_row, monitor_state.millis
+        let mut found: Vec<Listed> = sqlx::query_as(
+            "SELECT monitor.*, monitor_state.up, monitor_state.millis
              FROM monitor JOIN monitor_state ON monitor_state.monitor_id = monitor.id
              WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(lower(address), lower(?1))
                  OR instr(lower(public_group), lower(?1))
@@ -41,7 +44,12 @@ impl Store {
         .bind(text)
         .bind(limit)
         .fetch_all(self.pool())
-        .await
+        .await?;
+        let states = self.states(None, now()).await?;
+        for row in &mut found {
+            row.state = states.get(&row.monitor.id).copied().unwrap_or_default();
+        }
+        Ok(found)
     }
 
     /// How many monitors [`monitors_with`](Self::monitors_with) finds.
@@ -66,21 +74,6 @@ impl Store {
         )
         .fetch_all(self.pool())
         .await
-    }
-
-    /// Plans the next check of `monitor` at `next`, unless its settings changed since they were read: then it stays not
-    /// planned, and is checked with the new ones.
-    pub async fn plan_check(&self, monitor: &Monitor, next: i64) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE monitor_state SET next_check_at = ?
-             WHERE monitor_id = ? AND EXISTS (SELECT 1 FROM monitor WHERE id = monitor_id AND revision = ?)",
-        )
-        .bind(next)
-        .bind(monitor.id)
-        .bind(monitor.revision)
-        .execute(self.pool())
-        .await?;
-        Ok(())
     }
 
     /// The settings of the monitor `id`.
@@ -162,9 +155,13 @@ impl Store {
         .await?;
         if checks_otherwise(&before, monitor) {
             forget_last_result(&mut write, monitor.id).await?;
-        } else {
-            // The check that may be running records nothing, as the revision grew: another one takes its place.
+        } else if before.kind != Kind::Report {
+            // The check that may be running records nothing, as the revision grew: another one takes its place. A job
+            // keeps its time, which would be a whole interval from now: it would be found late as much later.
             check_now(&mut write, monitor.id).await?;
+        }
+        if monitor.public && !before.public {
+            incidents::monitor_published(&mut write, &before, monitor).await?;
         }
         write.commit().await?;
         Ok(true)

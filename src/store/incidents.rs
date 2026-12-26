@@ -24,6 +24,15 @@ pub struct NamedIncident {
     #[sqlx(flatten)]
     pub incident: Incident,
     pub monitor_name: Option<String>,
+    /// Whether the public page shows its monitor; without that it does not show the incident.
+    pub monitor_public: Option<bool>,
+}
+
+impl NamedIncident {
+    /// Whether the public page shows it.
+    pub fn is_shown(&self) -> bool {
+        self.incident.public && self.monitor_public != Some(false)
+    }
 }
 
 /// A monitor to choose from.
@@ -55,7 +64,7 @@ impl Store {
     /// At most `limit` incidents after the first `skip`: the open ones, then the closed ones, each newest first.
     pub async fn incidents(&self, limit: u32, skip: i64) -> Result<Vec<NamedIncident>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT incident.*, monitor.name AS monitor_name
+            "SELECT incident.*, monitor.name AS monitor_name, monitor.public AS monitor_public
              FROM incident LEFT JOIN monitor ON monitor.id = incident.monitor_id
              ORDER BY incident.closed_at IS NOT NULL, incident.opened_at DESC, incident.id DESC
              LIMIT ? OFFSET ?",
@@ -78,7 +87,7 @@ impl Store {
     /// The incident `id`.
     pub async fn incident(&self, id: i64) -> Result<Option<NamedIncident>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT incident.*, monitor.name AS monitor_name
+            "SELECT incident.*, monitor.name AS monitor_name, monitor.public AS monitor_public
              FROM incident LEFT JOIN monitor ON monitor.id = incident.monitor_id
              WHERE incident.id = ?",
         )
@@ -148,14 +157,7 @@ impl Store {
         if closed == 0 {
             return Ok(ClosedByHand::No);
         }
-        let alerted: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM delivery WHERE incident_id = ? AND event = 'opened')")
-                .bind(id)
-                .fetch_one(&mut *write)
-                .await?;
-        if alerted {
-            queue::add(&mut write, id, IncidentEvent::Closed).await?;
-        }
+        let alerted = queue::add(&mut write, id, IncidentEvent::Closed).await? > 0;
         write.commit().await?;
         Ok(ClosedByHand::Yes { alerted })
     }

@@ -9,7 +9,7 @@ use bails::{
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
-use crate::bell::Bell;
+use crate::bell::{Bell, CHANGED, Changes};
 use crate::maintenance::{Maintenance, Repeats, TITLE_LENGTH};
 use crate::monitor::Unreadable;
 use crate::pages::{admin_layout, database, store};
@@ -262,6 +262,14 @@ impl DataPage for MaintenancePage {
                         .visible_when(move |page: &View| page.deleting == Some(id)),
                     },
                 ),
+            })
+            .on_topic(CHANGED, |_: &mut View, cx, changes: Changes| {
+                // Not the form: what is being written in it is not known here.
+                if changes.all {
+                    cx.add(&LIST);
+                } else {
+                    cx.keep_page();
+                }
             })
             .handle(LIST),
             form: Form::new(maintenance_view::Form {

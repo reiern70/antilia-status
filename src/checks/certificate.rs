@@ -8,7 +8,7 @@ use std::io;
 use chrono::DateTime;
 use rustls::{AlertDescription, CertificateError, Error};
 
-const DAY: i64 = 24 * 60 * 60 * 1000;
+use crate::figures::DAY;
 
 /// When the certificate `der` ends, in milliseconds since the Unix epoch; `None` when it cannot be read.
 pub fn expires_at(der: &[u8]) -> Option<i64> {

@@ -11,6 +11,7 @@ mod monitors;
 pub mod public;
 mod reports;
 mod results;
+mod states;
 mod steps;
 mod users;
 mod webhooks;

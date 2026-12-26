@@ -21,7 +21,7 @@ use crate::monitor::{Kind, Monitor};
 use crate::now;
 use crate::pages::monitors::ROWS;
 use crate::reports;
-use crate::store::{Planned, Recorded, Store};
+use crate::store::{Planned, Store};
 
 /// The most checks that run at once.
 const CHECKS_AT_ONCE: usize = 20;
@@ -37,6 +37,9 @@ const BETWEEN_CHECKS: Duration = Duration::from_secs(1);
 
 /// The least time between two pushes to the pages.
 const BETWEEN_PUSHES: Duration = Duration::from_secs(1);
+
+/// The longest until the maintenances are looked at again, as they, or the clock, may be changed meanwhile.
+const BETWEEN_LOOKS: Duration = Duration::from_secs(10);
 
 /// Checks the monitors as they are due, without end. Dropped, it drops the checks that run.
 pub async fn check_monitors(store: Store, checker: Checker, bell: Bell) {
@@ -178,30 +181,19 @@ impl<C: Check> Parts<C> {
         }
         let began = now();
         if monitor.kind == Kind::Report {
-            // It plans the next time itself, together with what it reads.
             if let Some(result) = reports::late(&self.store, &monitor).await? {
-                let recorded = self.store.record(&monitor, &result).await?;
-                self.tell(id, recorded);
+                // Each interval without a report is one more failure.
+                let next = result.checked_at + millis(monitor.interval_s);
+                let recorded = self.store.record_and_plan(&monitor, &result, next).await?;
+                self.bell.recorded(id, recorded);
             }
             return Ok(());
         }
         let result = self.checker.check(&monitor).await;
-        let recorded = self.store.record(&monitor, &result).await?;
-        self.tell(id, recorded);
         let next = next_check(monitor.id, monitor.interval_s, began, now());
-        self.store.plan_check(&monitor, next).await
-    }
-
-    /// Tells the pages, and who sends the alerts, what keeping a result of the monitor `id` did.
-    fn tell(&self, id: i64, recorded: Recorded) {
-        let Recorded::Kept(event) = recorded else {
-            return;
-        };
-        self.bell.result_of(id);
-        if event.is_some() {
-            self.bell.changed();
-            self.bell.alerts_waiting();
-        }
+        let recorded = self.store.record_and_plan(&monitor, &result, next).await?;
+        self.bell.recorded(id, recorded);
+        Ok(())
     }
 }
 
@@ -238,6 +230,29 @@ fn next_check(id: i64, interval_s: u32, began: i64, ended: i64) -> i64 {
     after + 1 + (place - after - 1).rem_euclid(interval)
 }
 
+/// Tells the pages when a planned maintenance begins or ends, without end.
+pub async fn follow_maintenance(store: Store, bell: Bell) {
+    let mut before = None;
+    loop {
+        let at = now();
+        let wait = match store.maintenances_on(at).await {
+            Ok((on, next)) => {
+                if before.as_ref().is_some_and(|before| *before != on) {
+                    bell.changed();
+                }
+                before = Some(on);
+                let left = next.map_or(i64::MAX, |next| next.saturating_sub(at).max(1));
+                BETWEEN_LOOKS.min(Duration::from_millis(left.unsigned_abs()))
+            }
+            Err(error) => {
+                tracing::error!(%error, "the planned maintenances could not be read");
+                AFTER_FAILURE
+            }
+        };
+        sleep(wait).await;
+    }
+}
+
 /// Pushes what changed to the open pages, at most once a second, without end.
 pub async fn tell_pages(pusher: Pusher, bell: Bell) {
     loop {
@@ -271,7 +286,6 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::incidents::IncidentEvent;
 
     /// A place that is easy to read: 2023-11-14, 22:13:20.
     const NOW: i64 = 1_700_000_000_000;
@@ -580,25 +594,5 @@ mod tests {
         site.start(1);
         until("the other goes on", || site.fake.count("whole") >= 3).await;
         assert_eq!(site.fake.count("broken"), 1);
-    }
-
-    #[tokio::test]
-    async fn a_result_tells_the_pages_and_an_incident_the_alerts_too() {
-        let site = Site::new(Fake::default()).await;
-        let parts = Parts {
-            store: site.store.clone(),
-            bell: site.bell.clone(),
-            checker: site.fake.clone(),
-        };
-        parts.tell(7, Recorded::Stale);
-        parts.tell(8, Recorded::Kept(None));
-        let changes = site.bell.wait_for_changes().await;
-        assert_eq!((changes.monitors, changes.all), ([8].into(), false));
-
-        parts.tell(9, Recorded::Kept(Some(IncidentEvent::Opened)));
-        let changes = site.bell.wait_for_changes().await;
-        assert_eq!((changes.monitors, changes.all), ([9].into(), true));
-        let alerts = timeout(Duration::from_secs(1), site.bell.wait_for_alerts()).await;
-        assert!(alerts.is_ok());
     }
 }
