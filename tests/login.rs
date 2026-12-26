@@ -166,7 +166,8 @@ async fn another_password_ends_the_other_sessions_and_the_events_of_their_open_p
     site.tester.get("/admin/account").await;
     change(&mut site.tester, PASSWORD, "another password", "another password").await;
     site.tester
-        .assert_feedback("change:messages", &["The password is changed."]);
+        .assert_contains("The password is changed.")
+        .assert_feedback("change:messages", &[]);
     site.tester.get("/admin").await;
     site.tester.assert_page::<DashboardPage>();
 

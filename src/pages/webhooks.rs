@@ -2,11 +2,12 @@
 //!
 //! Neither page is ever given a secret: the list shows where an address leads, without what may be a token in it.
 
+use antilia_widgets::NotifyExt;
 use bails::form::{Length, Level, ValidationError};
 use bails::{
     BoxFuture, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext, FeedbackPanel,
-    Form, Handle, Label, Link, ListView, Loaded, Page, PageContext, PageLink, PasswordField, Result, TextField, lens,
-    template,
+    Form, Handle, InState, Label, Link, ListView, Loaded, Page, PageContext, PageLink, PasswordField, Result,
+    TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +15,7 @@ use crate::alerts::webhook::{ADDRESS_LENGTH, address, shown_address};
 use crate::alerts::{Channel, ChannelKind, queue};
 use crate::checks::Checker;
 use crate::pages::alerts::AlertsPage;
+use crate::pages::question::{Asking, question};
 use crate::pages::{admin_layout, database, store};
 use crate::store::Store;
 
@@ -26,7 +28,7 @@ const LIST: Handle = Handle::new();
 #[derive(Default, Serialize, Deserialize)]
 pub struct Browsing {
     /// The webhook the user is asked about, whether to delete it.
-    deleting: Option<i64>,
+    asking: Asking<i64>,
 }
 
 /// What the list shows of a webhook.
@@ -71,7 +73,6 @@ impl DataPage for WebhooksPage {
             new: PageLink::to::<WebhookFormPage>(|_: &Shown| WebhookFormParams { id: None }),
             alerts: PageLink::to::<AlertsPage>(|_: &Shown| ()),
             list: Container::new(webhooks_view::List {
-                messages: FeedbackPanel::new(),
                 none: Container::empty().visible_when(|page: &Shown| page.data().is_empty()),
                 rows: ListView::new(
                     |page: &Shown| page.data().iter().map(|row| row.id).collect::<Vec<_>>(),
@@ -97,25 +98,17 @@ impl DataPage for WebhooksPage {
                             ),
                         }),
                         delete: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                            page.deleting = Some(id);
-                            cx.add(&LIST);
-                        })
-                        .visible_when(move |page: &Shown| page.deleting != Some(id)),
-                        confirm: Container::new(list::rows::Confirm {
-                            yes: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                                page.deleting = None;
-                                Box::pin(answered(cx, id, Asked::Delete))
-                            }),
-                            no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                                page.deleting = None;
-                                cx.add(&LIST);
-                            }),
-                        })
-                        .visible_when(move |page: &Shown| page.deleting == Some(id)),
+                            let title = format!("Delete {}?", row(page, id).name);
+                            let text = "It gets no more alerts, nor those that wait.";
+                            page.asking.ask(cx, id, title, text, "Delete");
+                        }),
                     },
                 ),
             })
             .handle(LIST),
+            question: question(InState(lens!(Browsing => asking)), |_: &mut Shown, cx, id| {
+                Box::pin(answered(cx, id, Asked::Delete))
+            }),
         })
     }
 }
@@ -143,7 +136,7 @@ async fn answered(cx: &mut EventContext<'_>, id: i64, asked: Asked) {
 async fn answer(cx: &mut EventContext<'_>, id: i64, asked: Asked) -> Result<()> {
     let store = store(cx.extension())?;
     let Some(webhook) = find(&store, id).await? else {
-        cx.warning("The webhook was deleted meanwhile.");
+        cx.notify(Level::Warning, "The webhook was deleted meanwhile.");
         return Ok(());
     };
     let name = &webhook.name;
@@ -152,17 +145,20 @@ async fn answer(cx: &mut EventContext<'_>, id: i64, asked: Asked) -> Result<()> 
             let checker = cx.extension::<Checker>().cloned();
             let checker = checker.ok_or_else(|| Error::new(ErrorKind::Internal, "the application has no checker"))?;
             match queue::send_now(&store, &checker, &webhook, &queue::test_alert()).await {
-                Ok(()) => cx.success(format!("{name} took the test.")),
-                Err(reason) => cx.error(format!("{name} did not take the test. {reason}")),
+                Ok(()) => cx.notify(Level::Success, format!("{name} took the test.")),
+                Err(reason) => cx.notify(Level::Error, format!("{name} did not take the test. {reason}")),
             }
         }
         Asked::Turn(enabled) => {
             store.turn_channel(id, enabled).await.map_err(database)?;
-            cx.success(format!("{name} is {} now.", if enabled { "on" } else { "off" }));
+            cx.notify(
+                Level::Success,
+                format!("{name} is {} now.", if enabled { "on" } else { "off" }),
+            );
         }
         Asked::Delete => {
             store.delete_channel(id).await.map_err(database)?;
-            cx.success(format!("{name} was deleted."));
+            cx.notify(Level::Success, format!("{name} was deleted."));
         }
     }
     Ok(())
@@ -268,7 +264,7 @@ async fn keep(editing: &mut Editing, cx: &mut EventContext<'_>) -> Result<()> {
         Some(id) => store.change_webhook(id, name, target, secret.as_deref()).await,
     };
     if saved.map_err(database)? {
-        cx.message_on_next_page(Level::Success, format!("{name} was saved."));
+        cx.notify(Level::Success, format!("{name} was saved."));
         return cx.redirect::<WebhooksPage>(());
     }
     cx.error(match editing.id {

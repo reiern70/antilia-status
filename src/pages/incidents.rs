@@ -1,12 +1,12 @@
 //! The list of the incidents, and the form that opens one by hand. Issue #12.
 
 use antilia_widgets::crud::SearchLook;
-use antilia_widgets::fields;
 use antilia_widgets::table::{
     AntiliaTable, Column, Confirmation, JsonRows, Place, Reading, RowActions, TableData, TableState,
 };
+use antilia_widgets::{NotifyExt, fields};
 use bails::data::{DataProvider, Query, SortOrder};
-use bails::form::Length;
+use bails::form::{Length, Level};
 use bails::{
     Args, BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext,
     FeedbackPanel, Form, Handle, InState, Keyed, Link, Loaded, PageContext, Result, TextArea, TextField, lens,
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::bell::{Bell, CHANGED, Changes};
 use crate::incidents::Incident;
 use crate::pages::incident::IncidentPage;
-use crate::pages::rows::{notifications, write};
+use crate::pages::rows::{DONE, tell, write};
 use crate::pages::{Id, admin_layout, database, store, time};
 use crate::store::incidents::{ClosedByHand, IncidentOrder, MonitorName, NamedIncident, NewIncident};
 
@@ -198,7 +198,6 @@ impl DataPage for IncidentsPage {
             .navigation(Place::Top);
         Box::new(IncidentsView {
             layout: admin_layout(),
-            messages: notifications(),
             opening: Container::new(incidents_view::Opening {
                 write: Link::new(|page: &mut Shown, cx| {
                     page.writing = true;
@@ -259,6 +258,7 @@ impl DataPage for IncidentsPage {
                     cx.keep_page();
                 }
             })
+            .on_topic(DONE, tell)
             .handle(LIST),
         })
     }
@@ -358,6 +358,7 @@ async fn try_open(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()> {
             bell.alerts_waiting();
         }
     }
+    cx.notify(Level::Success, format!("{} was opened.", new.title));
     cx.redirect::<IncidentPage>(Id { id })
 }
 

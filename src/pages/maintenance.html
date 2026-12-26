@@ -11,18 +11,17 @@ page shows it before and during, with the monitors that are public.</p>
 <span bails:id="repeats" class="soft">each day</span></p>
 <p bails:id="monitors" class="soft">Shop</p>
 <p class="maintenance-actions"><a href="#" bails:id="change">Change</a>
-<a href="#" bails:id="delete">Delete</a>
-<span bails:id="confirm">Delete it? <a href="#" bails:id="yes">Yes</a> <a href="#" bails:id="no">No</a></span></p>
+<a href="#" bails:id="delete">Delete</a></p>
 </article>
 </section>
 <form bails:id="form" class="card maintenance-form">
 <h2 bails:id="heading">Plan a maintenance</h2>
-<ul bails:id="messages" aria-live="polite"></ul>
+<ul class="bails-feedback" bails:id="messages" aria-live="polite"></ul>
 <p><label>Title, which your users read <input type="text" bails:id="title" maxlength="100"></label></p>
 <div class="maintenance-times">
 <p><label>Starts <input type="datetime-local" bails:id="starts"></label></p>
 <p><label>Ends <input type="datetime-local" bails:id="ends"></label></p>
-<p><label>Time zone <select bails:id="zone"></select></label></p>
+<div class="maintenance-zone"><label bails:for="zone">Time zone</label> <input type="text" bails:id="zone"></div>
 <p><label>Repeats <select bails:id="repeats"></select></label></p>
 </div>
 <p id="maintenance-monitors">Monitors</p>
@@ -30,4 +29,5 @@ page shows it before and during, with the monitors that are public.</p>
 <p class="maintenance-actions"><button class="main" bails:id="save">Save</button>
 <button bails:id="cancel">Cancel</button></p>
 </form>
+<div bails:id="question"></div>
 </bails:extend>

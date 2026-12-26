@@ -127,13 +127,17 @@ async fn an_incident_by_hand_is_closed_by_hand() {
     site.tester.start::<IncidentPage>(Id { id }).await;
 
     site.tester.click("incident:actions:close").await;
-    site.tester.assert_visible("incident:actions:confirm");
-    site.tester.click("incident:actions:confirm:yes").await;
+    site.tester.assert_text("question:dialog:title", "Close Slow?");
+    site.tester.click("question:dialog:no").await;
+    site.tester.assert_visible("incident:actions:close");
+    assert_eq!(site.store.incident(id).await.unwrap().unwrap().incident.closed_at, None);
+    site.tester.click("incident:actions:close").await;
+    site.tester.click("question:dialog:yes").await;
 
     site.tester
         .assert_text("incident:facts:state", "Closed")
-        .assert_invisible("incident:actions:close")
-        .assert_invisible("incident:actions:confirm");
+        .assert_contains("The incident is closed.")
+        .assert_invisible("incident:actions:close");
     let closed = site.store.incident(id).await.unwrap().unwrap().incident.closed_at;
     assert!(closed.is_some());
     assert_eq!(site.store.close_incident(id, 5_000).await.unwrap(), ClosedByHand::No);
@@ -209,8 +213,7 @@ async fn notes_are_written_changed_and_deleted() {
         .submit_with("save")
         .await;
     site.tester
-        .assert_feedback("incident:add:messages", &["The note is required."])
-        .assert_feedback("incident:messages", &[]);
+        .assert_feedback("incident:add:messages", &["The note is required."]);
 
     site.tester
         .form("incident:add")
@@ -236,7 +239,8 @@ async fn notes_are_written_changed_and_deleted() {
         .assert_invisible(&format!("{row}:form"));
 
     site.tester.click(&format!("{row}:actions:delete")).await;
-    site.tester.click(&format!("{row}:confirm:yes")).await;
+    site.tester.assert_text("question:dialog:title", "Delete the note?");
+    site.tester.click("question:dialog:yes").await;
     site.tester.assert_visible("incident:notes:none");
     assert!(site.store.incident_notes(id).await.unwrap().is_empty());
 }
@@ -464,7 +468,6 @@ async fn one_of_a_monitor_that_is_not_public_says_it_is_not_shown() {
         "incident:facts:public",
         "Not shown while its monitor is not shown there",
     );
-    site.tester.start::<IncidentsPage>(LIST).await;
-    site.tester
-        .assert_text(&format!("list:rows:{id}:about"), "Shop · opened by hand · not public");
+    site.tester.start::<IncidentsPage>(()).await;
+    site.tester.assert_contains("Shop · opened by hand · not public");
 }

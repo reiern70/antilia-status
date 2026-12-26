@@ -1,6 +1,7 @@
 //! The planned maintenances: the list, and the form that adds one or changes one. Issue #17.
 
-use bails::form::{Length, ValidationError};
+use antilia_widgets::{Autocomplete, ChoiceProvider, NotifyExt};
+use bails::form::{Length, Level, ValidationError};
 use bails::{
     BoxFuture, Button, CheckBoxMultipleChoice, Component, ComponentExt, Container, DataPage, DropDownChoice,
     EventContext, FeedbackPanel, Form, Handle, InState, Label, Link, ListView, Loaded, PageContext, Result, TextField,
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::bell::{Bell, CHANGED, Changes};
 use crate::maintenance::{Maintenance, Repeats, TITLE_LENGTH};
 use crate::monitor::Unreadable;
+use crate::pages::question::{Asking, question};
 use crate::pages::{admin_layout, database, store};
 use crate::store::{MaintainedMonitor, PlannedMaintenance};
 
@@ -32,7 +34,7 @@ pub struct MaintenancePage;
 pub struct Planning {
     draft: Draft,
     /// The maintenance they are asked about.
-    deleting: Option<i64>,
+    asking: Asking<i64>,
 }
 
 /// The maintenance in the form.
@@ -43,13 +45,14 @@ struct Draft {
     title: String,
     starts: Option<NaiveDateTime>,
     ends: Option<NaiveDateTime>,
-    zone: String,
+    /// `None` while another is chosen.
+    zone: Option<String>,
     repeats: Repeats,
     monitors: Vec<MaintainedMonitor>,
 }
 
 impl Draft {
-    fn new(zone: String) -> Self {
+    fn new(zone: Option<String>) -> Self {
         Self {
             id: 0,
             title: String::new(),
@@ -69,7 +72,7 @@ impl Draft {
             title: maintenance.title.clone(),
             starts,
             ends,
-            zone: maintenance.zone.clone(),
+            zone: Some(maintenance.zone.clone()),
             repeats: maintenance.repeats,
             monitors: planned.monitors.clone(),
         }
@@ -79,8 +82,56 @@ impl Draft {
         let (Some(starts), Some(ends)) = (self.starts, self.ends) else {
             return Err(Unreadable("Write when it starts and when it ends."));
         };
-        let planned = Maintenance::plan(&self.title, starts, ends, self.repeats, &self.zone)?;
+        let Some(zone) = &self.zone else {
+            return Err(Unreadable("Choose the time zone."));
+        };
+        let planned = Maintenance::plan(&self.title, starts, ends, self.repeats, zone)?;
         Ok(Maintenance { id: self.id, ..planned })
+    }
+}
+
+/// The time zones, to choose one by a part of its name, as `new york` for `America/New_York`.
+struct Zones;
+
+impl Zones {
+    /// At most `max` zones that hold `term`, those whose city begins with it first.
+    fn with(term: &str, max: usize) -> Vec<String> {
+        let plain = |text: &str| text.replace('_', " ").to_lowercase();
+        let term = plain(term);
+        let (mut first, rest): (Vec<_>, Vec<_>) = chrono_tz::TZ_VARIANTS
+            .iter()
+            .map(|zone| zone.name())
+            .filter(|name| plain(name).contains(&term))
+            .partition(|name| plain(name.rsplit('/').next().unwrap_or(name)).starts_with(&term));
+        first.extend(rest);
+        first.into_iter().take(max).map(str::to_owned).collect()
+    }
+}
+
+impl<S: Sync> ChoiceProvider<S> for Zones {
+    type Choice = String;
+
+    fn search<'a>(
+        &'a self,
+        term: &'a str,
+        max: usize,
+        _page: &'a S,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        Box::pin(async move { Ok(Self::with(term, max)) })
+    }
+
+    fn key(&self, zone: &String) -> String {
+        zone.clone()
+    }
+
+    fn label(&self, zone: &String) -> String {
+        zone.clone()
+    }
+
+    fn choice<'a>(&'a self, key: &'a str, _page: &'a S, _cx: &'a PageContext<'_>) -> BoxFuture<'a, Option<String>> {
+        let zone = key.parse::<chrono_tz::Tz>().ok();
+        Box::pin(async move { zone.map(|zone| zone.name().to_owned()) })
     }
 }
 
@@ -195,8 +246,8 @@ impl DataPage for MaintenancePage {
             .map(|planned| planned.maintenance)
             .max_by_key(|last| last.id);
         Ok(Planning {
-            draft: Draft::new(last.map_or_else(|| "UTC".into(), |last| last.zone)),
-            deleting: None,
+            draft: Draft::new(Some(last.map_or_else(|| "UTC".into(), |last| last.zone))),
+            asking: Asking::default(),
         })
     }
 
@@ -242,24 +293,14 @@ impl DataPage for MaintenancePage {
                             if let Some(draft) = page.data().row(id).map(|row| Draft::of(&row.planned)) {
                                 page.draft = draft;
                             }
-                            page.deleting = None;
-                            cx.add(&LIST);
                             cx.add(&FORM);
                             cx.focus(&TITLE);
                         }),
                         delete: Link::new(move |page: &mut View, cx| {
-                            page.deleting = Some(id);
-                            cx.add(&LIST);
-                        })
-                        .visible_when(move |page: &View| page.deleting != Some(id)),
-                        confirm: Container::new(maintenance_view::list::rows::Confirm {
-                            yes: Link::new_async(delete),
-                            no: Link::new(|page: &mut View, cx| {
-                                page.deleting = None;
-                                cx.add(&LIST);
-                            }),
-                        })
-                        .visible_when(move |page: &View| page.deleting == Some(id)),
+                            let title = shown(page, id, |row| format!("Delete “{}”?", row.planned.maintenance.title));
+                            let text = "From then on, a failed check of its monitors opens an incident.";
+                            page.asking.ask(cx, id, title, text, "Delete");
+                        }),
                     },
                 ),
             })
@@ -289,14 +330,9 @@ impl DataPage for MaintenancePage {
                 ends: TextField::new(InState(lens!(Planning => draft.ends)))
                     .required()
                     .label(|_: &View| "Ends"),
-                zone: DropDownChoice::new(InState(lens!(Planning => draft.zone)), |_: &View| {
-                    chrono_tz::TZ_VARIANTS
-                        .iter()
-                        .map(|zone| zone.name().to_owned())
-                        .collect::<Vec<_>>()
-                })
-                .required()
-                .label(|_: &View| "Time zone"),
+                zone: Autocomplete::new(InState(lens!(Planning => draft.zone)), Zones)
+                    .required()
+                    .label(|_: &View| "Time zone"),
                 repeats: DropDownChoice::new(InState(lens!(Planning => draft.repeats)), |_: &View| {
                     vec![Repeats::Never, Repeats::Daily, Repeats::Weekly, Repeats::Monthly]
                 })
@@ -333,6 +369,7 @@ impl DataPage for MaintenancePage {
                 cx.add(&FORM);
             })
             .handle(FORM),
+            question: question(InState(lens!(Planning => asking)), delete),
         })
     }
 }
@@ -358,27 +395,31 @@ async fn keep(page: &mut View, cx: &mut EventContext<'_>) -> Result<()> {
         .map_err(database)?
         .is_some()
     {
-        cx.success(format!("“{}” was saved.", maintenance.title));
+        cx.notify(Level::Success, format!("“{}” was saved.", maintenance.title));
         ring(cx);
     } else {
-        cx.warning(format!("“{}” was deleted meanwhile.", maintenance.title));
+        cx.notify(
+            Level::Warning,
+            format!("“{}” was deleted meanwhile.", maintenance.title),
+        );
     }
-    page.draft = Draft::new(maintenance.zone);
+    page.draft = Draft::new(Some(maintenance.zone));
     Ok(())
 }
 
-/// Deletes the maintenance the administrator was asked about.
-fn delete<'a>(page: &'a mut View, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+/// Deletes the maintenance `id`, which the administrator was asked about.
+fn delete<'a>(page: &'a mut View, cx: &'a mut EventContext<'_>, id: i64) -> BoxFuture<'a, ()> {
     Box::pin(async move {
-        if let Err(error) = remove(page, cx).await {
+        if let Err(error) = remove(page, cx, id).await {
             cx.fail(error);
         }
     })
 }
 
-async fn remove(page: &mut View, cx: &mut EventContext<'_>) -> Result<()> {
-    let Some(id) = page.deleting.take() else { return Ok(()) };
+async fn remove(page: &mut View, cx: &mut EventContext<'_>, id: i64) -> Result<()> {
+    let title = shown(page, id, |row| row.planned.maintenance.title.clone());
     store(cx.extension())?.delete_maintenance(id).await.map_err(database)?;
+    cx.notify(Level::Success, format!("“{title}” was deleted."));
     if page.draft.id == id {
         page.draft = Draft::new(page.draft.zone.clone());
         cx.add(&FORM);
@@ -392,5 +433,19 @@ async fn remove(page: &mut View, cx: &mut EventContext<'_>) -> Result<()> {
 fn ring(cx: &EventContext<'_>) {
     if let Some(bell) = cx.extension::<Bell>() {
         bell.changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_is_found_by_its_city_first() {
+        assert_eq!(Zones::with("new york", 10), ["America/New_York"]);
+        assert_eq!(Zones::with("madrid", 10), ["Europe/Madrid"]);
+        assert_eq!(Zones::with("pan", 1), ["America/Panama"]);
+        assert_eq!(Zones::with("europe/", 3).len(), 3);
+        assert!(Zones::with("nowhere", 10).is_empty());
     }
 }

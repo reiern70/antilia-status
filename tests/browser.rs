@@ -98,7 +98,7 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     tab.click(&by_path("form:public")).await;
     tab.click(&by_path("form:save")).await;
     tab.wait_for_page("/admin/monitors", "Monitors").await;
-    tab.wait_for_text(&by_path("messages"), "Shop was added.").await;
+    tab.wait_for_text(&by_path("notifications"), "Shop was added.").await;
 
     // The dashboard shows it and its first check by itself.
     dashboard.wait_for_text(&by_path("board:list"), "Shop").await;
@@ -111,9 +111,10 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     let rows = by_path("list:some:table");
     tab.click(&format!("{rows} [data-dt-action=pause]")).await;
     tab.wait_for_text(&rows, "Paused").await;
-    tab.wait_for_text(&by_path("messages"), "Shop is paused.").await;
+    tab.wait_for_text(&by_path("notifications"), "Shop is paused.").await;
     tab.click(&format!("{rows} [data-dt-action=resume]")).await;
-    tab.wait_for_text(&by_path("messages"), "Shop is checked again.").await;
+    tab.wait_for_text(&by_path("notifications"), "Shop is checked again.")
+        .await;
     tab.wait_for_text(&rows, "Up").await;
     assert!(tab.eval::<bool>("window.sameDocument === true").await);
     tab.assert_fits().await;

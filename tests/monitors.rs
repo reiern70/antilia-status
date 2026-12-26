@@ -279,7 +279,7 @@ async fn a_monitor_is_paused_resumed_and_deleted_in_the_list() {
     let data = serde_json::to_string(&done).unwrap();
     let topic = DONE;
     let pushed = [("topic", topic.as_str()), ("data", data.as_str())];
-    tester.fire_with("messages", PUSH_EVENT, &pushed).await;
+    tester.fire_with("list", PUSH_EVENT, &pushed).await;
     tester.assert_contains("Shop is paused.");
 
     tester.start::<MonitorsPage>(()).await;
