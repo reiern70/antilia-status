@@ -16,6 +16,7 @@ use crate::now;
 use crate::pages::incident::IncidentPage;
 use crate::pages::incidents::when;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
+use crate::pages::state::State;
 use crate::pages::{Id, admin_layout, database, store, time};
 use crate::store::{Keep, MonitorState, Span, Store, StoredResult};
 
@@ -133,9 +134,9 @@ impl DataPage for MonitorPage {
             layout: admin_layout(),
             live: Container::new(monitor_view::Live {
                 name: Label::new(|page: &Shown| page.data().monitor.name.clone()),
-                state: Label::new(|page: &Shown| state(page.data()).1).append_attribute(
+                state: Label::new(|page: &Shown| state(page.data()).word()).append_attribute(
                     "class",
-                    |page: &Shown| state(page.data()).0,
+                    |page: &Shown| state(page.data()).class(),
                     " ",
                 ),
                 edit: PageLink::to::<MonitorFormPage>(|page: &Shown| MonitorFormParams {
@@ -318,14 +319,10 @@ async fn find(store: &Store, looking: &Looking, now: i64) -> Result<Option<Found
     }))
 }
 
-/// How the monitor is now: the class of its color, and the word for it.
-fn state(found: &Found) -> (&'static str, &'static str) {
-    match found.state.as_ref().and_then(|state| state.up) {
-        _ if found.monitor.paused => ("none", "Paused"),
-        None => ("none", "Not checked yet"),
-        Some(true) => ("up", "Up"),
-        Some(false) => ("down", "Down"),
-    }
+fn state(found: &Found) -> State {
+    let state = found.state.as_ref();
+    let failures = state.map_or(0, |state| state.failures_in_row);
+    State::of(&found.monitor, state.and_then(|state| state.up), failures)
 }
 
 fn address(monitor: &Monitor) -> String {

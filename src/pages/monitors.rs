@@ -10,6 +10,7 @@ use crate::bell::Bell;
 use crate::monitor::Kind;
 use crate::pages::monitor::MonitorPage;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams, span};
+use crate::pages::state::State;
 use crate::pages::{Id, admin_layout, database, store};
 use crate::store::Listed;
 
@@ -77,8 +78,10 @@ impl DataPage for MonitorsPage {
                             },
                         ),
                         address: Label::new(move |page: &Shown| of(page, id, address)),
-                        state: Label::new(move |page: &Shown| of(page, id, |row| state(row).0.to_owned()))
-                            .set_attribute("class", move |page: &Shown| of(page, id, |row| state(row).1.to_owned())),
+                        state: Label::new(move |page: &Shown| of(page, id, |row| state(row).word().to_owned()))
+                            .set_attribute("class", move |page: &Shown| {
+                                of(page, id, |row| state(row).class().to_owned())
+                            }),
                         every: Label::new(move |page: &Shown| {
                             of(page, id, |row| format!("Every {}", span(row.monitor.interval_s)))
                         }),
@@ -119,14 +122,8 @@ fn address(row: &Listed) -> String {
     }
 }
 
-/// How a monitor is, in words, and the class that colors them.
-fn state(row: &Listed) -> (&'static str, &'static str) {
-    match (row.monitor.paused, row.up) {
-        (true, _) => ("Paused", "none"),
-        (false, Some(true)) => ("Up", "up"),
-        (false, Some(false)) => ("Down", "down"),
-        (false, None) => ("Not checked yet", "none"),
-    }
+fn state(row: &Listed) -> State {
+    State::of(&row.monitor, row.up, row.failures_in_row)
 }
 
 /// A handler that pauses the monitor `id`, or resumes it.

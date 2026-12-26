@@ -4,6 +4,7 @@
 //! the middle because another one wrote meanwhile.
 
 mod channels;
+mod dashboard;
 pub mod incidents;
 mod maintenance;
 mod monitors;
@@ -16,6 +17,8 @@ mod webhooks;
 
 pub use channels::{Delivery, Waiting};
 pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
+
+pub use dashboard::Watched;
 
 use std::path::Path;
 use std::time::Duration;
