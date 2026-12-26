@@ -143,6 +143,9 @@ CREATE TABLE maintenance_monitor (
     PRIMARY KEY (maintenance_id, monitor_id)
 ) WITHOUT ROWID;
 
+-- Which maintenances a monitor is in, asked for each of its results.
+CREATE INDEX maintenance_monitor_of_monitor ON maintenance_monitor (monitor_id);
+
 CREATE TABLE user (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT    NOT NULL UNIQUE COLLATE NOCASE,
