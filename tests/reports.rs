@@ -1,0 +1,157 @@
+//! A job calls its secret address, and is late when it does not.
+
+mod common;
+
+use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::reports::{self, ReportAddress};
+use antilia_status::{now, store::Store};
+use common::{Site, monitor, store};
+use http::{Method, StatusCode};
+
+const HOUR: i64 = 3_600_000;
+
+/// A job that reports each hour, and may be a minute late.
+async fn job(store: &Store) -> (Monitor, String) {
+    let key = reports::new_key();
+    let given = Monitor {
+        interval_s: 3600,
+        timeout_s: 60,
+        report_key: Some(key.clone()),
+        ..monitor("Backup", Kind::Report, "")
+    };
+    let id = store.add_monitor(&given).await.unwrap();
+    (store.monitor(id).await.unwrap().unwrap(), key)
+}
+
+/// When the monitor is due, and when its job last reported.
+async fn state(store: &Store, id: i64) -> (i64, Option<i64>) {
+    sqlx::query_as("SELECT next_check_at, reported_at FROM monitor_state WHERE monitor_id = ?")
+        .bind(id)
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
+}
+
+async fn set(store: &Store, id: i64, change: &'static str) {
+    sqlx::query(change).bind(id).execute(store.pool()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_job_reports_with_get_and_post_and_no_login() {
+    for method in [Method::GET, Method::POST] {
+        let site = Site::new().await;
+        let (job, key) = job(&site.store).await;
+        let mut caller = site.visitor();
+        let before = now();
+        let answer = if method == Method::GET {
+            caller.fetch_url(reports::path(&key)).await
+        } else {
+            let params = serde_json::from_value(serde_json::json!({ "key": key })).unwrap();
+            caller
+                .post_resource::<ReportAddress>(params)
+                .without_token()
+                .body("text/plain", vec![b'x'; 3 * 1024 * 1024])
+                .send()
+                .await
+        };
+        assert_eq!((answer.status(), answer.text()), (StatusCode::OK, "OK\n"), "{method}");
+        let (due_at, reported_at) = state(&site.store, job.id).await;
+        let reported_at = reported_at.unwrap();
+        assert!((before..=now()).contains(&reported_at));
+        assert_eq!(due_at, reported_at + HOUR + 60_000);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_key_is_not_found_and_not_told_back() {
+    let site = Site::new().await;
+    let (job, key) = job(&site.store).await;
+    let mut caller = site.visitor();
+    let unknown = reports::new_key();
+    for wrong in [unknown.as_str(), "x", &key.to_uppercase(), &key[1..], &"a".repeat(5000)] {
+        let answer = caller.fetch_url(reports::path(wrong)).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        assert!(!answer.text().contains(&key));
+    }
+    // The key of a monitor that became one of another kind calls nothing.
+    set(&site.store, job.id, "UPDATE monitor SET kind = 'http' WHERE id = ?").await;
+    let answer = caller.fetch_url(reports::path(&key)).await;
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    assert_eq!(state(&site.store, job.id).await, (0, None));
+}
+
+#[tokio::test]
+async fn a_job_has_a_whole_interval_and_is_late_after_it() {
+    let (store, _folder) = store().await;
+    let (job, _) = job(&store).await;
+
+    let before = now();
+    assert_eq!(reports::late(&store, &job).await.unwrap(), None);
+    let (due_at, _) = state(&store, job.id).await;
+    assert!(due_at >= before + HOUR + 60_000);
+    // Asked again before it is due.
+    assert_eq!(reports::late(&store, &job).await.unwrap(), None);
+    assert_eq!(state(&store, job.id).await.0, due_at);
+
+    set(
+        &store,
+        job.id,
+        "UPDATE monitor_state SET next_check_at = 1 WHERE monitor_id = ?",
+    )
+    .await;
+    let failed = reports::late(&store, &job).await.unwrap().unwrap();
+    assert!(!failed.up);
+    assert_eq!(
+        failed.reason.as_deref(),
+        Some("The job did not report in time. It has never reported.")
+    );
+    // Each interval without a report is one more failure.
+    assert_eq!(state(&store, job.id).await.0, failed.checked_at + HOUR);
+}
+
+#[tokio::test]
+async fn a_report_that_came_just_before_is_not_late() {
+    let (store, _folder) = store().await;
+    let (job, _) = job(&store).await;
+    set(
+        &store,
+        job.id,
+        "UPDATE monitor_state SET next_check_at = 1 WHERE monitor_id = ?",
+    )
+    .await;
+    assert!(store.job_reported(&job).await.unwrap().is_some());
+    assert_eq!(reports::late(&store, &job).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_paused_or_changed_monitor_is_not_late() {
+    let (store, _folder) = store().await;
+    let (job, _) = job(&store).await;
+    set(
+        &store,
+        job.id,
+        "UPDATE monitor_state SET next_check_at = 1 WHERE monitor_id = ?",
+    )
+    .await;
+    set(&store, job.id, "UPDATE monitor SET paused = 1 WHERE id = ?").await;
+    assert_eq!(reports::late(&store, &job).await.unwrap(), None);
+    set(
+        &store,
+        job.id,
+        "UPDATE monitor SET paused = 0, revision = 2 WHERE id = ?",
+    )
+    .await;
+    assert_eq!(reports::late(&store, &job).await.unwrap(), None);
+    assert_eq!(state(&store, job.id).await.0, 1);
+}
+
+#[tokio::test]
+async fn repeated_reports_are_one_unless_the_job_was_down() {
+    let (store, _folder) = store().await;
+    let (job, _) = job(&store).await;
+    assert!(store.job_reported(&job).await.unwrap().is_some());
+    set(&store, job.id, "UPDATE monitor_state SET up = 1 WHERE monitor_id = ?").await;
+    assert_eq!(store.job_reported(&job).await.unwrap(), None);
+    set(&store, job.id, "UPDATE monitor_state SET up = 0 WHERE monitor_id = ?").await;
+    assert!(store.job_reported(&job).await.unwrap().is_some());
+}

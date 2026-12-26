@@ -7,8 +7,11 @@ mod channels;
 mod incidents;
 mod maintenance;
 mod monitors;
+mod reports;
 mod results;
 mod users;
+
+pub use results::Recorded;
 
 use std::path::Path;
 use std::time::Duration;

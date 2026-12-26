@@ -50,6 +50,7 @@ pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
         .mount::<pages::incident::IncidentPage>("/admin/incidents/{id}")
         .mount::<pages::maintenance::MaintenancePage>("/admin/maintenance")
         .mount::<pages::alerts::AlertsPage>("/admin/alerts")
+        .mount_resource::<reports::ReportAddress>("/report/{key}")
         .extension(store)
         .extension(bell)
         .extension(checker)
