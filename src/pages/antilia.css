@@ -41,3 +41,19 @@ a { color: var(--sea); }
 .down { color: var(--down); fill: var(--down); }
 .none { color: var(--soft); fill: var(--none); }
 .planned { color: var(--planned); fill: var(--planned); }
+
+/* The webhooks. */
+.webhook-list, .webhook-messages { list-style: none; margin: 0; padding: 0; }
+.webhook-list { display: grid; gap: .75rem; }
+.webhook-list p { margin: .25rem 0 0; }
+.webhook-name { display: flex; justify-content: space-between; gap: 1rem; overflow-wrap: anywhere; }
+.webhook-address { overflow-wrap: anywhere; }
+.webhook-actions { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.webhook-actions a { display: inline-block; padding: .5rem 0; }
+.webhook-messages li { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+.webhook-messages .bails-feedback-success { color: var(--up); }
+.webhook-messages .bails-feedback-warning { color: var(--partial); }
+.webhook-messages .bails-feedback-error { color: var(--down); }
+.webhook-form { max-width: 36rem; }
+.webhook-form input { display: block; width: 100%; font: inherit; padding: .5rem; }
+.webhook-form button { font: inherit; padding: .5rem 1rem; }

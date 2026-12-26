@@ -9,6 +9,7 @@ mod maintenance;
 mod monitors;
 mod results;
 mod users;
+mod webhooks;
 
 use std::path::Path;
 use std::time::Duration;
