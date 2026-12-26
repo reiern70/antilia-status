@@ -3,26 +3,26 @@
 use std::cmp::Ordering;
 
 use antilia_widgets::crud::SearchLook;
+use antilia_widgets::fields;
 use antilia_widgets::table::{
     AntiliaTable, Column, Confirmation, JsonRows, Place, Reading, RowActions, RowsPush, TableData, TableState,
 };
-use antilia_widgets::{Notifications, NotifyExt, fields};
 use bails::data::{DataProvider, Query, SortOrder};
-use bails::form::Level;
-use bails::push::{Push, Pusher, TopicOf};
+use bails::push::TopicOf;
 use bails::{
-    Args, Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext, Handle, InState, Keyed, Loaded,
-    PageContext, PageLink, Result, lens, template,
+    Args, Component, ComponentExt, Container, DataPage, EventContext, Handle, InState, Keyed, Loaded, PageContext,
+    PageLink, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::bell::{Bell, CHANGED, Changes};
+use crate::bell::{CHANGED, Changes};
 use crate::chart;
 use crate::monitor::Kind;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams, span};
+use crate::pages::rows::{notifications, write};
 use crate::pages::state::State;
 use crate::pages::{admin_layout, database, store};
-use crate::store::{Listed, Store};
+use crate::store::Listed;
 
 /// How many monitors the table shows at once, unless another number of these is chosen.
 const PER_PAGE: u64 = 25;
@@ -35,16 +35,6 @@ const LIST: Handle = Handle::new();
 
 /// The monitors with a new result: the tables that show one of them read their rows again.
 pub const ROWS: TopicOf<RowsPush> = TopicOf::new("monitor-rows");
-
-/// How something asked for in a row ended, for the page that asked it.
-pub const DONE: TopicOf<Done> = TopicOf::new("monitor-done");
-
-/// How something asked for in a row ended.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Done {
-    pub done: bool,
-    pub text: String,
-}
 
 #[template("monitors.html")]
 struct MonitorsView;
@@ -212,14 +202,7 @@ impl DataPage for MonitorsPage {
             .navigation(Place::Top);
         Box::new(MonitorsView {
             layout: admin_layout(),
-            messages: Notifications::new()
-                .feedback()
-                .on_topic(DONE, |_: &mut Shown, cx, done: Done| {
-                    let level = if done.done { Level::Success } else { Level::Error };
-                    cx.notify(level, done.text);
-                    // The answer renders the notifications, and nothing else.
-                    cx.keep_page();
-                }),
+            messages: notifications(),
             add: PageLink::to::<MonitorFormPage>(|_: &Shown| MonitorFormParams::default()),
             list: Container::new(monitors_view::List {
                 empty: Container::empty().visible_when(none),
@@ -242,50 +225,23 @@ fn pause(row: &Row, paused: bool, cx: &mut EventContext<'_>) {
     let id = row.id;
     let done = if paused { "is paused" } else { "is checked again" };
     let done = format!("{} {done}.", row.name);
-    write(cx, done, async move |store| store.pause_monitor(id, paused).await);
+    write(cx, done, async move |store, bell| {
+        let changed = store.pause_monitor(id, paused).await?;
+        if changed {
+            bell.monitors_changed();
+        }
+        Ok(changed)
+    });
 }
 
 fn delete(row: &Row, cx: &mut EventContext<'_>) {
     let id = row.id;
     let done = format!("{} was deleted.", row.name);
-    write(cx, done, async move |store| store.delete_monitor(id).await);
-}
-
-/// Has `change` write to the store after the answer, since a row's action cannot wait for it. Then the pages are told,
-/// which read the row again, and this one shows `done`, or that it failed.
-fn write<C, W>(cx: &mut EventContext<'_>, done: String, change: C)
-where
-    C: FnOnce(Store) -> W,
-    W: Future<Output = Result<bool, sqlx::Error>> + Send + 'static,
-{
-    cx.keep_page();
-    let page = cx.page_key();
-    let (Some(pusher), Some(bell)) = (cx.extension::<Pusher>().cloned(), cx.extension::<Bell>().cloned()) else {
-        return cx.fail(Error::new(ErrorKind::Internal, "the program has no bell"));
-    };
-    let changed = match store(cx.extension()) {
-        Ok(store) => change(store),
-        Err(error) => return cx.fail(error),
-    };
-    tokio::spawn(async move {
-        let told = match changed.await {
-            Ok(true) => {
-                bell.monitors_changed();
-                Done { done: true, text: done }
-            }
-            // Somebody else did it before.
-            Ok(false) => return,
-            Err(error) => {
-                tracing::error!(%error, "a monitor could not be changed");
-                Done {
-                    done: false,
-                    text: "The change could not be saved. Try again.".into(),
-                }
-            }
-        };
-        match Push::new().fire_of(DONE, &told) {
-            Ok(push) => pusher.send(page, push),
-            Err(error) => tracing::error!(%error, "the page could not be told of a change"),
+    write(cx, done, async move |store, bell| {
+        let deleted = store.delete_monitor(id).await?;
+        if deleted {
+            bell.monitors_changed();
         }
+        Ok(deleted)
     });
 }

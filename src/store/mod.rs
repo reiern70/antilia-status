@@ -27,7 +27,7 @@ use sqlx::sqlite::{Sqlite, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOp
 use sqlx::{SqlitePool, Transaction};
 
 pub use monitors::{Listed, Planned};
-pub use results::{Keep, MonitorState, Recorded, Span, StoredResult, remove_old_history};
+pub use results::{Keep, MonitorState, Recorded, ResultOrder, Span, StoredResult, Wanted, remove_old_history};
 
 /// The database. Clones share its connections.
 #[derive(Clone, Debug)]

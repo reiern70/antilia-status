@@ -4,7 +4,8 @@ mod common;
 
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
-use antilia_status::pages::monitors::{DONE, Done, MonitorsPage};
+use antilia_status::pages::monitors::MonitorsPage;
+use antilia_status::pages::rows::{DONE, Done};
 use antilia_status::store::Store;
 use antilia_widgets::table::{ACTION_EVENT, SORT_ACTION_PREFIX};
 use bails::push::PUSH_EVENT;

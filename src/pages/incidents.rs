@@ -1,39 +1,45 @@
 //! The list of the incidents, and the form that opens one by hand. Issue #12.
 
+use antilia_widgets::crud::SearchLook;
+use antilia_widgets::fields;
+use antilia_widgets::table::{
+    AntiliaTable, Column, Confirmation, JsonRows, Place, Reading, RowActions, TableData, TableState,
+};
+use bails::data::{DataProvider, Query, SortOrder};
 use bails::form::Length;
 use bails::{
-    BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext,
-    FeedbackPanel, Form, Handle, InState, Label, Link, ListView, Loaded, PageContext, PageLink, Result, TextArea,
-    TextField, lens, template,
+    Args, BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext,
+    FeedbackPanel, Form, Handle, InState, Keyed, Link, Loaded, PageContext, Result, TextArea, TextField, lens,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::bell::{Bell, CHANGED, Changes};
 use crate::incidents::Incident;
 use crate::pages::incident::IncidentPage;
+use crate::pages::rows::{notifications, write};
 use crate::pages::{Id, admin_layout, database, store, time};
-use crate::store::incidents::{MonitorName, NamedIncident, NewIncident};
+use crate::store::incidents::{ClosedByHand, IncidentOrder, MonitorName, NamedIncident, NewIncident};
 
 /// The most characters of a title.
 pub const TITLE_MAX: usize = 120;
 /// The most characters of a note.
 pub const NOTE_MAX: usize = 4000;
-/// How many incidents a page of the list shows.
-pub const PER_PAGE: u32 = 30;
+/// How many incidents the table shows at once, unless another number of these is chosen.
+const PER_PAGE: u64 = 25;
+const PER_PAGE_CHOICES: [u64; 3] = [PER_PAGE, 50, 100];
+
+/// The longest text searched for.
+const LONGEST_SEARCH: usize = 100;
 
 #[template("incidents.html")]
 struct IncidentsView;
 
-/// The parameters of `/admin/incidents?page=2`; without `page`, the first.
-#[derive(Default, Serialize, Deserialize)]
-pub struct IncidentsParams {
-    pub page: Option<u32>,
-}
-
 /// What the user is doing.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Browsing {
-    page: u32,
+    /// The part of the table that is shown, its order, and what is searched for.
+    table: TableState<String>,
     /// Whether the form is shown.
     writing: bool,
     title: String,
@@ -44,11 +50,85 @@ pub struct Browsing {
 }
 
 pub struct Listed {
-    rows: Vec<NamedIncident>,
-    page: u32,
-    pages: u32,
+    table: TableData<Row>,
     /// Those the form offers, while it is shown.
     monitors: Vec<MonitorName>,
+}
+
+/// An incident as the table shows it.
+#[derive(Clone, Serialize)]
+pub struct Row {
+    id: i64,
+    title: String,
+    state: &'static str,
+    /// The class of the state in `antilia.css`.
+    class: &'static str,
+    when: String,
+    about: String,
+    closable: bool,
+}
+
+impl Keyed for Row {
+    type Key = i64;
+
+    fn key(&self) -> i64 {
+        self.id
+    }
+}
+
+impl From<&NamedIncident> for Row {
+    fn from(row: &NamedIncident) -> Self {
+        let incident = &row.incident;
+        let open = incident.closed_at.is_none();
+        Self {
+            id: incident.id,
+            title: incident.title.clone(),
+            state: state(incident),
+            class: if open { "down" } else { "up" },
+            when: when(incident),
+            about: about(row),
+            // The checks close theirs.
+            closable: open && incident.by_hand,
+        }
+    }
+}
+
+/// The incidents, as the table asks for them.
+struct Incidents;
+
+impl DataProvider for Incidents {
+    type Row = Row;
+    type Filter = String;
+
+    async fn count(&self, search: &String, cx: &PageContext<'_>) -> Result<u64> {
+        let found = store(cx.extension())?.count_incidents(search).await;
+        found.map_err(database)
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<Row>> {
+        let sort = query.sort.map(|sort| (sort.key.as_str(), sort.order));
+        let order = match sort {
+            Some(("title", SortOrder::Ascending)) => IncidentOrder::Title,
+            Some(("title", SortOrder::Descending)) => IncidentOrder::TitleBackwards,
+            Some(("state", SortOrder::Descending)) => IncidentOrder::ClosedFirst,
+            Some(("when", SortOrder::Ascending)) => IncidentOrder::OldestFirst,
+            Some(("when", SortOrder::Descending)) => IncidentOrder::NewestFirst,
+            _ => IncidentOrder::OpenFirst,
+        };
+        let found = store(cx.extension())?
+            .incidents(query.filter, order, query.count, query.first)
+            .await;
+        Ok(found.map_err(database)?.iter().map(Row::from).collect())
+    }
+
+    async fn row(&self, id: &i64, cx: &PageContext<'_>) -> Result<Option<Row>> {
+        let found = store(cx.extension())?.incident(*id).await;
+        Ok(found.map_err(database)?.as_ref().map(Row::from))
+    }
+}
+
+fn reading() -> Reading {
+    Reading::new().per_page(PER_PAGE).sortable(["title", "state", "when"])
 }
 
 type Shown = Loaded<Browsing, Listed>;
@@ -59,29 +139,19 @@ const LIST: Handle = Handle::new();
 pub struct IncidentsPage;
 
 impl DataPage for IncidentsPage {
-    type Params = IncidentsParams;
+    type Params = ();
     type State = Browsing;
     type Data = Listed;
 
-    async fn init(params: IncidentsParams, _cx: &PageContext<'_>) -> Result<Browsing> {
-        Ok(Browsing {
-            page: params.page.unwrap_or(1),
-            ..Browsing::default()
-        })
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Browsing> {
+        Ok(Browsing::default())
     }
 
     async fn load(browsing: &Browsing, cx: &PageContext<'_>) -> Result<Listed> {
-        let store = store(cx.extension())?;
-        let count = store.count_incidents().await.map_err(database)?;
-        let pages = pages(count);
-        let page = browsing.page.clamp(1, pages);
-        let skip = i64::from(page - 1) * i64::from(PER_PAGE);
         Ok(Listed {
-            rows: store.incidents(PER_PAGE, skip).await.map_err(database)?,
-            page,
-            pages,
+            table: reading().load(&Incidents, &browsing.table, cx).await?,
             monitors: if browsing.writing {
-                store.monitor_names().await.map_err(database)?
+                store(cx.extension())?.monitor_names().await.map_err(database)?
             } else {
                 Vec::new()
             },
@@ -89,9 +159,46 @@ impl DataPage for IncidentsPage {
     }
 
     fn build(_page: &Shown) -> Box<dyn Component<Shown>> {
+        use incidents_view::list;
+
+        let none = |page: &Shown| page.data().table.count() == 0 && page.table.filter().is_empty();
+        let table = AntiliaTable::new(InState(lens!(Browsing => table)), |page: &Shown| &page.data().table)
+            .columns(list::some::Table {
+                title: Column::new(fields!(Row: id, title))
+                    .header("incidents-title")
+                    .sortable("title"),
+                state: Column::new(fields!(Row: state, class))
+                    .header("incidents-state")
+                    .sortable("state"),
+                when: Column::new(fields!(Row: when))
+                    .header("incidents-when")
+                    .sortable("when"),
+                about: Column::new(fields!(Row: about)).header("incidents-about"),
+                actions: Column::new(fields!(Row: id)).header("incidents-actions"),
+            })
+            .json_rows(JsonRows::new(reading(), Incidents))
+            .row_actions(|row: &Row| {
+                let actions = RowActions::new();
+                if row.closable { actions } else { actions.hide("close") }
+            })
+            .action("close", |_: &mut Shown, row: &Row, cx| close(row, cx))
+            .confirm(
+                "close",
+                Confirmation::new("incidents-close", "incidents-close-question")
+                    .args(|row: &Row| Args::new().with("title", row.title.clone()))
+                    .over_page(),
+            )
+            .search_with(
+                LONGEST_SEARCH,
+                SearchLook::new().placeholder("incidents-search").without_button(),
+            )
+            // Their widths would be fixed in pixels, those of a long title too.
+            .resizable_columns(None)
+            .rows_per_page(PER_PAGE_CHOICES)
+            .navigation(Place::Top);
         Box::new(IncidentsView {
             layout: admin_layout(),
-            messages: FeedbackPanel::next_page(),
+            messages: notifications(),
             opening: Container::new(incidents_view::Opening {
                 write: Link::new(|page: &mut Shown, cx| {
                     page.writing = true;
@@ -141,34 +248,8 @@ impl DataPage for IncidentsPage {
             })
             .handle(OPENING),
             list: Container::new(incidents_view::List {
-                none: Container::empty().visible_when(|page: &Shown| page.data().rows.is_empty()),
-                rows: ListView::new(
-                    |page: &Shown| page.data().rows.iter().map(|row| row.incident.id).collect::<Vec<_>>(),
-                    |id: i64| incidents_view::list::Rows {
-                        link: PageLink::to::<IncidentPage>(move |_: &Shown| Id { id }).with_children(
-                            incidents_view::list::rows::Link {
-                                title: Label::new(move |page: &Shown| of(page, id, |row| row.incident.title.clone())),
-                            },
-                        ),
-                        state: Label::new(move |page: &Shown| of(page, id, |row| state(&row.incident).to_owned()))
-                            .class_when("down", move |page: &Shown| is_open(page, id))
-                            .class_when("up", move |page: &Shown| !is_open(page, id)),
-                        when: Label::new(move |page: &Shown| of(page, id, |row| when(&row.incident))),
-                        about: Label::new(move |page: &Shown| of(page, id, about)),
-                    },
-                ),
-                pages: Container::new(incidents_view::list::Pages {
-                    newer: PageLink::to::<IncidentsPage>(|page: &Shown| IncidentsParams {
-                        page: Some(page.data().page.saturating_sub(1).max(1)),
-                    })
-                    .visible_when(|page: &Shown| page.data().page > 1),
-                    page: Label::new(|page: &Shown| format!("Page {} of {}", page.data().page, page.data().pages)),
-                    older: PageLink::to::<IncidentsPage>(|page: &Shown| IncidentsParams {
-                        page: Some(page.data().page + 1),
-                    })
-                    .visible_when(|page: &Shown| page.data().page < page.data().pages),
-                })
-                .visible_when(|page: &Shown| page.data().pages > 1),
+                none: Container::empty().visible_when(none),
+                some: Container::new(list::Some { table }).visible_when(move |page: &Shown| !none(page)),
             })
             .on_topic(CHANGED, |_: &mut Shown, cx, changes: Changes| {
                 // A result alone changes no incident.
@@ -183,21 +264,19 @@ impl DataPage for IncidentsPage {
     }
 }
 
-/// How many pages `count` incidents take, one at least.
-fn pages(count: i64) -> u32 {
-    let pages = u64::try_from(count).unwrap_or(0).div_ceil(u64::from(PER_PAGE));
-    u32::try_from(pages).unwrap_or(u32::MAX).max(1)
-}
-
-/// What `read` gives of the row `id`.
-fn of(page: &Shown, id: i64, read: impl Fn(&NamedIncident) -> String) -> String {
-    let row = page.data().rows.iter().find(|row| row.incident.id == id);
-    row.map(read).unwrap_or_default()
-}
-
-fn is_open(page: &Shown, id: i64) -> bool {
-    let mut rows = page.data().rows.iter();
-    rows.any(|row| row.incident.id == id && row.incident.closed_at.is_none())
+/// Closes an incident that was opened by hand.
+fn close(row: &Row, cx: &mut EventContext<'_>) {
+    let id = row.id;
+    write(cx, format!("{} was closed.", row.title), async move |store, bell| {
+        let ClosedByHand::Yes { alerted } = store.close_incident(id, crate::now()).await? else {
+            return Ok(false);
+        };
+        bell.changed();
+        if alerted {
+            bell.alerts_waiting();
+        }
+        Ok(true)
+    });
 }
 
 fn about(row: &NamedIncident) -> String {
@@ -302,12 +381,5 @@ mod tests {
             assert_eq!(lasted(1_000, 1_000 + seconds * 1000), text);
         }
         assert_eq!(lasted(i64::MIN, i64::MAX), lasted(0, i64::MAX));
-    }
-
-    #[test]
-    fn there_is_always_a_page() {
-        assert_eq!(pages(0), 1);
-        assert_eq!(pages(30), 1);
-        assert_eq!(pages(31), 2);
     }
 }

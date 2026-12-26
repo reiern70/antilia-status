@@ -65,6 +65,7 @@ impl Span {
 /// A result as it was kept, for the administrator alone.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct StoredResult {
+    pub id: i64,
     pub checked_at: i64,
     pub up: bool,
     pub millis: Option<u32>,
@@ -72,6 +73,37 @@ pub struct StoredResult {
     pub reason: Option<String>,
     /// Whether it was made during planned maintenance.
     pub maintenance: bool,
+}
+
+/// Which results to read: those of `monitor` in `from..to`, or its failures alone.
+#[derive(Clone, Copy, Debug)]
+pub struct Wanted {
+    pub monitor: i64,
+    pub from: i64,
+    pub to: i64,
+    pub failures_only: bool,
+}
+
+/// The order of a list of results.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultOrder {
+    #[default]
+    NewestFirst,
+    OldestFirst,
+    /// Those without a response time last, as in the next one.
+    SlowestFirst,
+    FastestFirst,
+}
+
+impl ResultOrder {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::NewestFirst => "checked_at DESC, id DESC",
+            Self::OldestFirst => "checked_at, id",
+            Self::SlowestFirst => "millis IS NULL, millis DESC, checked_at DESC, id DESC",
+            Self::FastestFirst => "millis IS NULL, millis, checked_at DESC, id DESC",
+        }
+    }
 }
 
 /// What the program knows of a monitor now: its last result, whose fields are `None` before the first, and what is due.
@@ -250,23 +282,45 @@ impl Store {
             .await
     }
 
-    /// The results of `monitor` in `from..to`, or its failures alone, the newest first and no more than `limit`. For
-    /// more, ask again with the `checked_at` of the last one as `to`.
+    /// The results `wanted` names in `order`, at most `limit` of them after the first `skip`.
     pub async fn results(
         &self,
-        monitor: i64,
-        from: i64,
-        to: i64,
-        failures_only: bool,
-        limit: u32,
+        wanted: Wanted,
+        order: ResultOrder,
+        limit: u64,
+        skip: u64,
     ) -> Result<Vec<StoredResult>, sqlx::Error> {
-        sqlx::query_as(RESULTS)
-            .bind(monitor)
-            .bind(from)
-            .bind(to)
-            .bind(failures_only)
-            .bind(limit)
+        let order = order.sql();
+        let sql = format!(
+            "SELECT id, checked_at, up, millis, status, reason, maintenance {WANTED} ORDER BY {order} LIMIT ? OFFSET ?"
+        );
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(wanted.monitor)
+            .bind(wanted.from)
+            .bind(wanted.to)
+            .bind(wanted.failures_only)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .bind(i64::try_from(skip).unwrap_or(i64::MAX))
             .fetch_all(self.pool())
+            .await
+    }
+
+    /// The result `id`.
+    pub async fn result(&self, id: i64) -> Result<Option<StoredResult>, sqlx::Error> {
+        sqlx::query_as("SELECT id, checked_at, up, millis, status, reason, maintenance FROM check_result WHERE id = ?")
+            .bind(id)
+            .fetch_optional(self.pool())
+            .await
+    }
+
+    /// How many results `wanted` names.
+    pub async fn count_results(&self, wanted: Wanted) -> Result<u64, sqlx::Error> {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {WANTED}")))
+            .bind(wanted.monitor)
+            .bind(wanted.from)
+            .bind(wanted.to)
+            .bind(wanted.failures_only)
+            .fetch_one(self.pool())
             .await
     }
 
@@ -324,9 +378,8 @@ const LAST_POINTS: &str = "SELECT r.monitor_id, r.checked_at, r.up, r.millis
      WHERE r.id IN (SELECT id FROM check_result WHERE monitor_id = m.value ORDER BY checked_at DESC LIMIT ?2)
      ORDER BY r.monitor_id, r.checked_at";
 
-const RESULTS: &str = "SELECT checked_at, up, millis, status, reason, maintenance FROM check_result
-     WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ? AND NOT (? AND up)
-     ORDER BY checked_at DESC LIMIT ?";
+const WANTED: &str = "FROM check_result
+     WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ? AND NOT (? AND up)";
 
 const POINTS: &str = "SELECT checked_at, up, millis FROM check_result
      WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ? ORDER BY checked_at";
@@ -466,6 +519,7 @@ mod tests {
     async fn every_query_goes_by_an_index() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(&folder.path().join("antilia.db")).await.unwrap();
+        let wanted = format!("SELECT * {WANTED} ORDER BY {}", ResultOrder::default().sql());
         for (sql, index) in [
             (
                 SUMMARIES,
@@ -473,7 +527,7 @@ mod tests {
             ),
             (LAST_POINTS, "check_result_of_monitor (monitor_id=?)"),
             (
-                RESULTS,
+                wanted.as_str(),
                 "check_result_of_monitor (monitor_id=? AND checked_at>? AND checked_at<?)",
             ),
             (
