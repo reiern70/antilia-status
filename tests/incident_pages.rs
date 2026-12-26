@@ -6,14 +6,16 @@ use antilia_status::bell::{CHANGED, Changes};
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::pages::Id;
 use antilia_status::pages::incident::IncidentPage;
-use antilia_status::pages::incidents::{IncidentsPage, IncidentsParams, NOTE_MAX, PER_PAGE};
+use antilia_status::pages::incidents::{IncidentsPage, NOTE_MAX};
 use antilia_status::store::Store;
-use antilia_status::store::incidents::{ClosedByHand, NewIncident};
+use antilia_status::store::incidents::{ClosedByHand, IncidentOrder, NewIncident};
+use antilia_widgets::table::{ACTION_EVENT, CONFIRM_ACTION, NEXT_PAGE_ACTION, SORT_ACTION_PREFIX};
 use bails::push::Push;
+use bails_test::Tester;
 use common::{Site, monitor, store};
 use http::StatusCode;
 
-const LIST: IncidentsParams = IncidentsParams { page: None };
+const TABLE: &str = "list:some:table";
 
 fn by_hand(title: &str) -> NewIncident {
     NewIncident {
@@ -44,11 +46,11 @@ async fn an_incident_is_opened_by_hand() {
     };
     let shop = site.store.add_monitor(&shop).await.unwrap();
 
-    site.tester.start::<IncidentsPage>(LIST).await;
+    site.tester.start::<IncidentsPage>(()).await;
     site.tester
         .assert_visible("list:none")
         .assert_invisible("opening:form")
-        .assert_invisible("list:pages");
+        .assert_invisible("list:some");
     site.tester.click("opening:write").await;
 
     site.tester
@@ -59,7 +61,7 @@ async fn an_incident_is_opened_by_hand() {
     site.tester
         .assert_page::<IncidentsPage>()
         .assert_feedback("opening:form:messages", &["Title is required."]);
-    assert_eq!(site.store.count_incidents().await.unwrap(), 0);
+    assert_eq!(site.store.count_incidents("").await.unwrap(), 0);
 
     site.tester
         .form("opening:form")
@@ -79,7 +81,12 @@ async fn an_incident_is_opened_by_hand() {
         .assert_text("incident:facts:public", "Shown, with its notes")
         .assert_contains("We are looking into it.");
 
-    let kept = site.store.incidents(10, 0).await.unwrap().remove(0);
+    let kept = site
+        .store
+        .incidents("", IncidentOrder::OpenFirst, 10, 0)
+        .await
+        .unwrap()
+        .remove(0);
     assert!(kept.incident.by_hand && kept.incident.public);
     assert_eq!(kept.incident.monitor_id, Some(shop));
     assert_eq!(kept.monitor_name.as_deref(), Some("Shop"));
@@ -88,7 +95,7 @@ async fn an_incident_is_opened_by_hand() {
 #[tokio::test]
 async fn an_incident_by_hand_is_not_public_unless_asked() {
     let mut site = Site::new().await;
-    site.tester.start::<IncidentsPage>(LIST).await;
+    site.tester.start::<IncidentsPage>(()).await;
     site.tester.click("opening:write").await;
     site.tester
         .form("opening:form")
@@ -98,7 +105,13 @@ async fn an_incident_by_hand_is_not_public_unless_asked() {
     site.tester
         .assert_text("incident:facts:public", "Not shown")
         .assert_invisible("incident:facts:monitor");
-    let kept = site.store.incidents(10, 0).await.unwrap().remove(0).incident;
+    let kept = site
+        .store
+        .incidents("", IncidentOrder::OpenFirst, 10, 0)
+        .await
+        .unwrap()
+        .remove(0)
+        .incident;
     assert!(!kept.public && kept.monitor_id.is_none());
 }
 
@@ -266,6 +279,24 @@ async fn a_note_is_reached_through_its_own_incident() {
     assert!(!site.store.add_incident_note(id + 1, "Lost", 2_000).await.unwrap());
 }
 
+/// Asks the table for `action`, as a click does; in the row of the incident `id`, unless it is of the whole table.
+async fn act(tester: &mut Tester, action: &str, id: Option<i64>) {
+    let key = id.map(|id| id.to_string()).unwrap_or_default();
+    let mut fields = vec![("action", action)];
+    if id.is_some() {
+        fields.push(("key", &key));
+    }
+    tester.fire_with(TABLE, ACTION_EVENT, &fields).await;
+}
+
+/// The keys of the rows shown.
+fn keys(tester: &Tester) -> Vec<i64> {
+    let html = tester.html();
+    html.match_indices(" data-key=\"")
+        .filter_map(|(at, found)| html[at + found.len()..].split('"').next()?.parse().ok())
+        .collect()
+}
+
 #[tokio::test]
 async fn the_list_has_the_open_ones_first_and_pages() {
     let mut site = Site::new().await;
@@ -275,40 +306,82 @@ async fn the_list_has_the_open_ones_first_and_pages() {
         .await
         .unwrap()
         .unwrap();
-    let mut last = 0;
-    for number in 0..i64::from(PER_PAGE) {
+    let mut closed = Vec::new();
+    for number in 0..25 {
         let new = by_hand(&format!("Closed {number}"));
-        last = site.store.open_incident(&new, 2_000 + number).await.unwrap().unwrap();
-        site.store.close_incident(last, 3_902_000 + number).await.unwrap();
+        let id = site.store.open_incident(&new, 2_000 + number).await.unwrap().unwrap();
+        site.store.close_incident(id, 3_902_000 + number).await.unwrap();
+        closed.push(id);
     }
-    let ids: Vec<i64> = site
+    let tester = &mut site.tester;
+    tester.start::<IncidentsPage>(()).await;
+    let mut expected = vec![old];
+    expected.extend(closed.iter().rev().take(24));
+    assert_eq!(keys(tester), expected);
+    tester.assert_contains("1970-01-01 00:00 UTC to 1970-01-01 01:05 UTC · 1 h 5 min");
+    act(tester, NEXT_PAGE_ACTION, None).await;
+    assert_eq!(keys(tester), [closed[0]]);
+
+    let sort = format!("{SORT_ACTION_PREFIX}when");
+    act(tester, &sort, None).await;
+    assert_eq!(keys(tester)[..2], [old, closed[0]]);
+    act(tester, &sort, None).await;
+    assert_eq!(keys(tester)[0], closed[24]);
+}
+
+#[tokio::test]
+async fn an_incident_is_searched_for_by_its_title_reason_or_monitor() {
+    let mut site = Site::new().await;
+    let shop = monitor("Shop", Kind::Http, "https://shop.example");
+    let shop = site.store.add_monitor(&shop).await.unwrap();
+    let down = by_checks(&site.store, shop, "It is down", 1_000).await;
+    let slow = by_hand("Slow <b>");
+    let slow = site.store.open_incident(&slow, 2_000).await.unwrap().unwrap();
+    let tester = &mut site.tester;
+    tester.start::<IncidentsPage>(()).await;
+    tester.assert_not_contains("Slow <b>");
+    let search = format!("{TABLE}:search:search");
+    for (text, found) in [
+        ("SHOP", vec![down]),
+        ("503", vec![down]),
+        ("slow", vec![slow]),
+        ("%", vec![]),
+    ] {
+        tester.form(&search).fill("text", text).submit().await;
+        assert_eq!(keys(tester), found, "{text}");
+    }
+    tester.assert_invisible("list:none");
+}
+
+#[tokio::test]
+async fn an_incident_by_hand_is_closed_in_its_row_and_one_of_the_checks_is_not() {
+    let mut site = Site::new().await;
+    let shop = monitor("Shop", Kind::Http, "https://shop.example");
+    let shop = site.store.add_monitor(&shop).await.unwrap();
+    let down = by_checks(&site.store, shop, "Shop is down", 1_000).await;
+    let slow = site
         .store
-        .incidents(2, 0)
+        .open_incident(&by_hand("Slow"), 2_000)
         .await
         .unwrap()
-        .iter()
-        .map(|row| row.incident.id)
-        .collect();
-    assert_eq!(ids, [old, last]);
-
-    site.tester.start::<IncidentsPage>(LIST).await;
-    site.tester
-        .assert_text("list:pages:page", "Page 1 of 2")
-        .assert_text(&format!("list:rows:{old}:state"), "Open")
-        .assert_text(&format!("list:rows:{last}:state"), "Closed")
-        .assert_text(
-            &format!("list:rows:{last}:when"),
-            "1970-01-01 00:00 UTC to 1970-01-01 01:05 UTC · 1 h 5 min",
-        )
-        .assert_not_contains(">Closed 0<");
-    site.tester.click("list:pages:older").await;
-    site.tester
-        .assert_text("list:pages:page", "Page 2 of 2")
-        .assert_contains(">Closed 0<")
-        .assert_invisible("list:pages:older");
-    // One past the end is the last.
-    site.tester.get("/admin/incidents?page=4000000000").await;
-    site.tester.assert_text("list:pages:page", "Page 2 of 2");
+        .unwrap();
+    let tester = &mut site.tester;
+    tester.start::<IncidentsPage>(()).await;
+    act(tester, "close", Some(down)).await;
+    tester.assert_not_contains("Close Shop is down?");
+    act(tester, "close", Some(slow)).await;
+    tester.assert_contains("Close Slow?");
+    act(tester, CONFIRM_ACTION, Some(slow)).await;
+    for _ in 0..500 {
+        let row = site.store.incident(slow).await.unwrap().unwrap();
+        if row.incident.closed_at.is_some() {
+            let down = site.store.incident(down).await.unwrap().unwrap();
+            assert_eq!(down.incident.closed_at, None);
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the incident is still open");
 }
 
 #[tokio::test]
@@ -391,7 +464,6 @@ async fn one_of_a_monitor_that_is_not_public_says_it_is_not_shown() {
         "incident:facts:public",
         "Not shown while its monitor is not shown there",
     );
-    site.tester.start::<IncidentsPage>(LIST).await;
-    site.tester
-        .assert_text(&format!("list:rows:{id}:about"), "Shop · opened by hand · not public");
+    site.tester.start::<IncidentsPage>(()).await;
+    site.tester.assert_contains("Shop · opened by hand · not public");
 }

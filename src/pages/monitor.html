@@ -48,19 +48,15 @@
 <h2 id="results-title">Last results</h2>
 <p class="soft"><a href="#" bails:id="only-failures"><span bails:id="which">Show the failures alone</span></a> <span bails:id="kept">Each result is kept for 7 days.</span></p>
 <p class="soft" bails:id="no-results">There is no result.</p>
+<div class="table-of" bails:id="some">
 <table bails:id="table">
-<thead><tr><th scope="col">Time</th><th scope="col">Result</th><th scope="col">Response</th><th scope="col">Status</th><th scope="col">Reason</th></tr></thead>
-<tbody>
-<tr bails:id="results">
-<td class="figure" bails:id="time">2026-12-26 14:05 UTC</td>
-<td bails:id="result">Good</td>
-<td class="figure" bails:id="response">87 ms</td>
-<td class="figure" bails:id="status">200</td>
-<td class="reason" bails:id="reason"></td>
-</tr>
-</tbody>
+<td bails:id="time" class="figure">{{time}}</td>
+<td bails:id="result" class="short"><span class="{{class}}">{{result}}</span></td>
+<td bails:id="response" class="figure">{{response}}</td>
+<td bails:id="status" class="figure">{{status}}</td>
+<td bails:id="reason" class="wide">{{reason}}</td>
 </table>
-<p><a href="#" bails:id="more">Show more</a></p>
+</div>
 </section>
 </div>
 </bails:extend>

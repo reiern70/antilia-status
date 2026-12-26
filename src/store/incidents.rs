@@ -35,6 +35,40 @@ impl NamedIncident {
     }
 }
 
+/// The order of a list of incidents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IncidentOrder {
+    /// The open ones, then the closed ones, each newest first.
+    #[default]
+    OpenFirst,
+    /// The closed ones, then the open ones, each newest first.
+    ClosedFirst,
+    NewestFirst,
+    OldestFirst,
+    /// By title, from A to Z.
+    Title,
+    /// By title, from Z to A.
+    TitleBackwards,
+}
+
+impl IncidentOrder {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::OpenFirst => "closed_at IS NOT NULL, opened_at DESC, incident.id DESC",
+            Self::ClosedFirst => "closed_at IS NULL, opened_at DESC, incident.id DESC",
+            Self::NewestFirst => "opened_at DESC, incident.id DESC",
+            Self::OldestFirst => "opened_at, incident.id",
+            Self::Title => "title COLLATE NOCASE, incident.id",
+            Self::TitleBackwards => "title COLLATE NOCASE DESC, incident.id DESC",
+        }
+    }
+}
+
+/// The incidents that hold the text `?1`, with the monitor of each.
+const INCIDENTS_WITH: &str = "FROM incident LEFT JOIN monitor ON monitor.id = incident.monitor_id
+     WHERE ?1 = '' OR instr(lower(title), lower(?1)) OR instr(lower(coalesce(reason, '')), lower(?1))
+         OR instr(lower(coalesce(monitor.name, '')), lower(?1))";
+
 /// A monitor to choose from.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
 pub struct MonitorName {
@@ -54,23 +88,31 @@ pub enum ClosedByHand {
 }
 
 impl Store {
-    /// How many incidents there are.
-    pub async fn count_incidents(&self) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar("SELECT count(*) FROM incident")
+    /// How many incidents [`incidents`](Self::incidents) finds.
+    pub async fn count_incidents(&self, text: &str) -> Result<u64, sqlx::Error> {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {INCIDENTS_WITH}")))
+            .bind(text)
             .fetch_one(self.pool())
             .await
     }
 
-    /// At most `limit` incidents after the first `skip`: the open ones, then the closed ones, each newest first.
-    pub async fn incidents(&self, limit: u32, skip: i64) -> Result<Vec<NamedIncident>, sqlx::Error> {
-        sqlx::query_as(
+    /// At most `limit` incidents after the first `skip`, in `order`: those whose title, reason or monitor's name holds
+    /// `text`, all when it is empty.
+    pub async fn incidents(
+        &self,
+        text: &str,
+        order: IncidentOrder,
+        limit: u64,
+        skip: u64,
+    ) -> Result<Vec<NamedIncident>, sqlx::Error> {
+        let order = order.sql();
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT incident.*, monitor.name AS monitor_name, monitor.public AS monitor_public
-             FROM incident LEFT JOIN monitor ON monitor.id = incident.monitor_id
-             ORDER BY incident.closed_at IS NOT NULL, incident.opened_at DESC, incident.id DESC
-             LIMIT ? OFFSET ?",
-        )
-        .bind(limit)
-        .bind(skip)
+             {INCIDENTS_WITH} ORDER BY {order} LIMIT ?2 OFFSET ?3"
+        )))
+        .bind(text)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(i64::try_from(skip).unwrap_or(i64::MAX))
         .fetch_all(self.pool())
         .await
     }
