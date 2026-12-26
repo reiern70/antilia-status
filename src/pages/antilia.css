@@ -44,7 +44,7 @@ button, .button { display: inline-block; padding: .4rem .8rem; border: 1px solid
 :is(button, .button).danger { border-color: var(--down); color: var(--down); }
 
 /* The fields of the forms. */
-input:not([type="checkbox"], [type="radio"]), select, textarea { max-width: 100%; padding: .4rem .6rem; border: 1px solid var(--soft); border-radius: .375rem; background: var(--paper); color: inherit; font: inherit; }
+input:not([type="checkbox"], [type="radio"], .antilia-autocomplete *), select, textarea { max-width: 100%; padding: .4rem .6rem; border: 1px solid var(--soft); border-radius: .375rem; background: var(--paper); color: inherit; font: inherit; }
 :is(input, select, textarea):is(.bails-invalid, [aria-invalid="true"]) { border-color: var(--down); }
 
 /* States, as text and as the fill of a chart. */
@@ -150,7 +150,10 @@ summary.button::-webkit-details-marker { display: none; }
 .maintenance-list p { margin: .25rem 0; overflow-wrap: anywhere; }
 .maintenance-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .maintenance-form label { display: block; }
-.maintenance-form input:not([type="checkbox"]), .maintenance-form select { display: block; width: 100%; }
+.maintenance-form input:not([type="checkbox"], .antilia-autocomplete *), .maintenance-form select { display: block; width: 100%; }
+.maintenance-zone { margin: 1rem 0; }
+.maintenance-zone .antilia-autocomplete { display: block; min-width: 0; }
+.maintenance-zone .antilia-autocomplete-field { box-sizing: border-box; min-height: calc(2.3rem + 2px); border-color: var(--soft); border-radius: .375rem; background: var(--paper); }
 .maintenance-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; }
 /* Half a row shows at the end, so that one sees there are more. */
 .maintenance-monitors { max-height: 17.2rem; overflow: auto; border: 1px solid var(--line); border-radius: .375rem; padding: .25rem .6rem; margin-bottom: 1rem; }

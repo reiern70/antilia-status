@@ -124,10 +124,32 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     tab.fill(&by_path("form:title"), "New disks").await;
     tab.choose(&by_path("form:starts"), &soon("02:00")).await;
     tab.choose(&by_path("form:ends"), &soon("04:00")).await;
+    let zone = ".maintenance-zone";
+    tab.click(&format!("{zone} .antilia-chip-remove")).await;
+    tab.fill(&format!("{zone} [role=combobox]"), "new york").await;
+    tab.click("[role=option]").await;
+    tab.wait_for_text(zone, "America/New_York").await;
     tab.click(&format!("{} input", by_path("form:monitors"))).await;
     tab.click(&by_path("form:save")).await;
     tab.wait_for_text(&by_path("list"), "New disks").await;
-    tab.wait_for_text(&by_path("list"), "02:00 – 04:00").await;
+    tab.wait_for_text(&by_path("list"), "02:00 – 04:00 (America/New_York)")
+        .await;
+
+    // Another, deleted once the question in the dialog is answered.
+    tab.fill(&by_path("form:title"), "A mistake").await;
+    tab.choose(&by_path("form:starts"), &soon("05:00")).await;
+    tab.choose(&by_path("form:ends"), &soon("06:00")).await;
+    tab.click(&format!("{} input", by_path("form:monitors"))).await;
+    tab.click(&by_path("form:save")).await;
+    tab.wait_for_text(&by_path("notifications"), "“A mistake” was saved.")
+        .await;
+    tab.click(&by_path("list:rows:2:delete")).await;
+    tab.wait_for_text(&by_path("question:dialog"), "Delete “A mistake”?")
+        .await;
+    tab.assert_fits().await;
+    tab.click(&by_path("question:dialog:yes")).await;
+    tab.wait_for_text(&by_path("notifications"), "“A mistake” was deleted.")
+        .await;
 
     // Out, and in again, but not with another password.
     tab.open("/admin/account").await;
