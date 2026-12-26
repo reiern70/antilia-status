@@ -58,3 +58,18 @@ pub fn store(found: Option<&Store>) -> Result<Store> {
 pub fn database(error: sqlx::Error) -> Error {
     Error::internal("the database failed", error)
 }
+
+/// A time of the database for people, `2026-12-26 14:05 UTC`.
+pub fn time(at: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at)
+        .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_time_is_written_in_utc() {
+        assert_eq!(super::time(1_798_293_900_000), "2026-12-26 14:05 UTC");
+    }
+}

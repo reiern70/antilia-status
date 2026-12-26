@@ -112,7 +112,8 @@ CREATE TABLE channel (
 
 -- The alerts to send, written with the incident they tell of, so that a restart neither loses nor repeats one.
 CREATE TABLE delivery (
-    id              INTEGER PRIMARY KEY,
+    -- AUTOINCREMENT, so that an attempt under way when its alert is deleted never marks another as sent.
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
     channel_id      INTEGER NOT NULL REFERENCES channel (id) ON DELETE CASCADE,
     incident_id     INTEGER NOT NULL REFERENCES incident (id) ON DELETE CASCADE,
     event           TEXT    NOT NULL CHECK (event IN ('opened', 'closed')),
@@ -142,6 +143,9 @@ CREATE TABLE maintenance_monitor (
     monitor_id     INTEGER NOT NULL REFERENCES monitor (id) ON DELETE CASCADE,
     PRIMARY KEY (maintenance_id, monitor_id)
 ) WITHOUT ROWID;
+
+-- Which maintenances a monitor is in, asked for each of its results.
+CREATE INDEX maintenance_monitor_of_monitor ON maintenance_monitor (monitor_id);
 
 CREATE TABLE user (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,

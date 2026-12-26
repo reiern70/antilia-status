@@ -3,7 +3,7 @@
 use sqlx::SqliteConnection;
 
 use crate::bell::Bell;
-use crate::checks::reach::Policy;
+use crate::checks::Checker;
 use crate::incidents::IncidentEvent;
 use crate::store::Store;
 
@@ -13,7 +13,7 @@ pub async fn add(_write: &mut SqliteConnection, _incident_id: i64, _event: Incid
 }
 
 /// Sends the alerts that wait, and again those that failed, without end.
-pub async fn send_alerts(_store: Store, _policy: Policy, bell: Bell) {
+pub async fn send_alerts(_store: Store, _checker: Checker, bell: Bell) {
     loop {
         bell.wait_for_alerts().await;
     }

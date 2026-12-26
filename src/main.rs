@@ -145,7 +145,7 @@ async fn serve(
     let checker = Checker {
         policy: settings.policy.clone(),
     };
-    let app = antilia_status::app(store.clone(), bell.clone())
+    let app = antilia_status::app(store.clone(), bell.clone(), checker.clone())
         .mode(mode)
         .secret(secret)
         .session_store(sessions.sessions())
@@ -154,7 +154,7 @@ async fn serve(
     let app = at_public_address(app, settings).build();
 
     let mut tasks = JoinSet::new();
-    tasks.spawn(queue::send_alerts(store.clone(), checker.policy.clone(), bell.clone()));
+    tasks.spawn(queue::send_alerts(store.clone(), checker.clone(), bell.clone()));
     tasks.spawn(scheduler::check_monitors(store.clone(), checker, bell.clone()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
     let cleanup = sessions.spawn_cleanup(Duration::from_secs(60));
