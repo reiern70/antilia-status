@@ -23,7 +23,7 @@ pub enum PublicState {
     /// It is in planned maintenance.
     Maintenance,
     Paused,
-    /// It was never checked.
+    /// It was never checked, or cannot be now.
     New,
 }
 
@@ -34,7 +34,7 @@ impl From<State> for PublicState {
             State::Down => Self::Down,
             State::Maintenance => Self::Maintenance,
             State::Paused => Self::Paused,
-            State::Unchecked => Self::New,
+            State::CannotCheck | State::Unchecked => Self::New,
         }
     }
 }

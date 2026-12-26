@@ -1,12 +1,8 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Monitor · Antilia Status</title></bails:head>
 <h1 bails:id="title">New monitor</h1>
-<ul class="bails-feedback" bails:id="saved"></ul>
 <nav class="monitor-kinds" aria-label="What to check" bails:id="kinds">
-<a class="button" bails:id="http">Web address</a>
-<a class="button" bails:id="tcp">Port</a>
-<a class="button" bails:id="dns">Name in DNS</a>
-<a class="button" bails:id="report">Job that reports</a>
+<span bails:id="kind"><a class="button" bails:id="open"><span bails:id="name">Web address</span></a></span>
 </nav>
 <section class="card monitor-call" bails:id="call">
 <h2>The address the job calls</h2>
@@ -21,24 +17,8 @@
 <fieldset class="card">
 <legend>What is checked</legend>
 <p><label>Name <input type="text" bails:id="name"></label></p>
-<div bails:id="asked">
-<p><label><span bails:id="what">Address</span> <input type="text" bails:id="address" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false"></label></p>
-</div>
-<div bails:id="dns">
-<p><label>IP address it must have <input type="text" bails:id="ip" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
-<small>Leave it empty when any address will do.</small></p>
-</div>
-<div bails:id="web">
-<p><label>Method <select bails:id="method"></select></label>
-<small>HEAD asks for no content, so no text can be looked for in it.</small></p>
-<p><label>Good statuses <input type="text" bails:id="statuses" autocomplete="off"></label>
-<small>Numbers and ranges, as 200-299, 401.</small></p>
-<p><label>Text the answer must hold <input type="text" bails:id="contains" autocomplete="off"></label>
-<small>Leave it empty when any content will do.</small></p>
-<p><label>Redirects followed, at most <input type="number" bails:id="redirects" min="0" max="10"></label></p>
-<p><label>Warn when the certificate has fewer days left than <input type="number" bails:id="cert-days" min="0" max="365"></label>
-<small>With 0, only once it has expired.</small></p>
-</div>
+<p class="partial" bails:id="gone">The plugin is not there.</p>
+<div bails:id="settings"></div>
 </fieldset>
 <fieldset class="card">
 <legend>When</legend>

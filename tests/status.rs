@@ -4,7 +4,7 @@ mod common;
 
 use antilia_status::checks::CheckResult;
 use antilia_status::maintenance::{Maintenance, Repeats};
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::now;
 use antilia_status::store::Store;
 use antilia_status::store::public::PublicState;
@@ -30,7 +30,7 @@ async fn add(store: &Store, monitor: Monitor) -> i64 {
 fn public(name: &str) -> Monitor {
     Monitor {
         public: true,
-        ..monitor(name, Kind::Http, "https://hidden.example/health?token=secret-token")
+        ..monitor(name, "http", "https://hidden.example/health?token=secret-token")
     }
 }
 
@@ -89,7 +89,7 @@ async fn it_shows_the_chosen_monitors_in_their_groups() {
         ..public("internal-shop-7")
     };
     add(&site.store, shop).await;
-    add(&site.store, monitor("Payroll", Kind::Http, "https://payroll.example")).await;
+    add(&site.store, monitor("Payroll", "http", "https://payroll.example")).await;
 
     let page = open(&site).await;
     page.assert_text("overall", "All services are up.")
@@ -108,12 +108,12 @@ async fn it_shows_the_chosen_monitors_in_their_groups() {
 #[tokio::test]
 async fn no_address_reason_or_key_shows() {
     let site = Site::new().await;
-    let job = Monitor {
+    let mut job = Monitor {
         report_key: Some("secret-key".into()),
-        kind: Kind::Report,
-        contains: "secret-text".into(),
+        kind: "report".into(),
         ..public("Backup")
     };
+    job.settings.set("contains", "secret-text");
     let id = add(&site.store, job).await;
     incident(&site.store, Some(id), "Backup is late", true, None).await;
     incident(&site.store, Some(id), "Backup was late", true, Some(now())).await;
@@ -149,7 +149,7 @@ async fn an_open_incident_makes_its_monitor_down_and_shows_with_its_notes() {
 async fn only_the_chosen_incidents_of_the_last_days_show() {
     let site = Site::new().await;
     let shop = add(&site.store, public("Shop")).await;
-    let payroll = add(&site.store, monitor("Payroll", Kind::Http, "https://payroll.example")).await;
+    let payroll = add(&site.store, monitor("Payroll", "http", "https://payroll.example")).await;
     let closed = Some(now() - DAY);
     incident(&site.store, Some(shop), "Shop was down", true, closed).await;
     incident(&site.store, None, "Late deliveries", true, closed).await;
@@ -229,7 +229,7 @@ async fn the_readers_of_some_seconds_share_one_reading() {
 async fn a_maintenance_shows_before_and_during_with_its_public_monitors_only() {
     let site = Site::new().await;
     let shop = add(&site.store, public("Shop")).await;
-    let payroll = add(&site.store, monitor("Payroll", Kind::Http, "https://payroll.example")).await;
+    let payroll = add(&site.store, monitor("Payroll", "http", "https://payroll.example")).await;
     let hour = 60 * 60 * 1000;
     for (title, starts_at) in [
         ("New disks", now() - hour),
@@ -292,7 +292,7 @@ async fn it_says_of_a_monitor_what_the_administrator_reads() {
     fail().await;
     say().await;
     let mut other = shop().await;
-    other.address = "https://other.example".into();
+    other.settings.set("address", "https://other.example");
     assert!(site.store.save_monitor(&other).await.unwrap());
     say().await;
     let disks = Maintenance {

@@ -7,7 +7,6 @@ use std::time::Instant;
 
 use antilia_status::bell::{CHANGED, Changes};
 use antilia_status::checks::CheckResult;
-use antilia_status::monitor::Kind;
 use antilia_status::now;
 use antilia_status::store::Recorded;
 use bails::push::Push;
@@ -26,7 +25,7 @@ async fn checked(site: &Site, id: i64, millis: Option<u32>) {
 }
 
 async fn add(site: &Site, name: &str) -> i64 {
-    let monitor = monitor(name, Kind::Http, "https://shop.example/health?token=secret");
+    let monitor = monitor(name, "http", "https://shop.example/health?token=secret");
     site.store.add_monitor(&monitor).await.unwrap()
 }
 

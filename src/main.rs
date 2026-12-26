@@ -265,6 +265,7 @@ fn ask_health() -> Result<(), Box<dyn Error>> {
         });
     }
     let limit = Duration::from_secs(4);
+    #[expect(clippy::disallowed_methods, reason = "it asks this program itself")]
     let mut stream = TcpStream::connect_timeout(&address, limit)?;
     stream.set_read_timeout(Some(limit))?;
     stream.set_write_timeout(Some(limit))?;
@@ -299,6 +300,7 @@ mod tests {
 
     /// What `address` answers to a `GET` of `path` with `headers`.
     async fn ask(address: SocketAddr, path: &str, headers: &str) -> String {
+        #[expect(clippy::disallowed_methods, reason = "it asks this program itself")]
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         let request = format!("GET {path} HTTP/1.1\r\nhost: forged.example\r\nconnection: close\r\n{headers}\r\n");
         stream.write_all(request.as_bytes()).await.unwrap();

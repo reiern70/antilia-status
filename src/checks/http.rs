@@ -5,9 +5,11 @@
 //! server decides where it leads. A reason names a host at most, for a path or a query may hold a secret.
 
 use std::net::IpAddr;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bails::BoxFuture;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
@@ -29,7 +31,9 @@ use url::{Host, Position, Url};
 
 use crate::checks::reach::Policy;
 use crate::checks::{CheckResult, certificate, tls_provider};
-use crate::monitor::{Monitor, Statuses, web_address};
+use crate::monitor::Unreadable;
+use crate::plugins::settings::{Setting, Settings};
+use crate::plugins::{About, Asked, Expires, Outcome, Plugin, Results, Starts, Wrong};
 
 /// The most bytes of an answer that are searched for the monitor's text.
 pub const BODY_LIMIT: usize = 1024 * 1024;
@@ -38,24 +42,97 @@ pub const BODY_LIMIT: usize = 1024 * 1024;
 const HEAD_LIMIT: usize = 64 * 1024;
 
 /// The most redirects that are followed, whatever a monitor says.
-const REDIRECTS: u32 = 20;
+const REDIRECTS: i64 = 20;
 
 /// The longest name of a host a redirect may lead to, as DNS has it: the name ends up in a reason.
 const HOST_LIMIT: usize = 253;
 
-/// Checks `monitor`. The caller bounds its time.
-pub async fn check(policy: &Policy, tls: &Tls, monitor: &Monitor, checked_at: i64) -> CheckResult {
+/// The plugin of a web address.
+pub struct Http(About);
+
+impl Default for Http {
+    fn default() -> Self {
+        Self(About {
+            id: "http".into(),
+            name: "Web address".into(),
+            results: Results::Asked,
+            settings: vec![
+                Setting::text("address", "Address", 2000)
+                    .required()
+                    .example("https://example.com")
+                    .read_by(|text| web_address(text).map(drop)),
+                Setting::choice("method", "Method", &[("GET", "GET"), ("HEAD", "HEAD")])
+                    .help("HEAD asks for no content, so no text can be looked for in it."),
+                Setting::text("statuses", "Good statuses", 200)
+                    .required()
+                    .starts("200-299")
+                    .help("Numbers and ranges, as 200-299, 401.")
+                    .read_by(|text| Statuses::parse(text).map(drop)),
+                Setting::text("contains", "Text the answer must hold", 500)
+                    .help("Leave it empty when any content will do."),
+                Setting::number("redirects", "Redirects followed, at most", 0, 10, 5),
+                Setting::number(
+                    "cert_days",
+                    "Warn when the certificate has fewer days left than",
+                    0,
+                    365,
+                    14,
+                )
+                .help("With 0, only once it has expired."),
+            ],
+            starts: Starts::ASKED,
+            expires: Some(Expires {
+                what: "certificate".into(),
+                days: "cert_days".into(),
+            }),
+        })
+    }
+}
+
+impl Plugin for Http {
+    fn about(&self) -> &About {
+        &self.0
+    }
+
+    /// The query is left out, for it may hold a secret.
+    fn address(&self, settings: &Settings) -> String {
+        let address = settings.text("address");
+        let Ok(mut url) = Url::parse(address) else {
+            return address.to_owned();
+        };
+        if url.query().is_some() {
+            url.set_query(Some("…"));
+        }
+        url.as_str().replace("%E2%80%A6", "…")
+    }
+
+    fn judge(&self, settings: &Settings) -> Result<(), Wrong> {
+        if settings.text("method") == "HEAD" && !settings.text("contains").is_empty() {
+            return Err(Wrong {
+                setting: "contains".into(),
+                text: "A HEAD request gets no content: choose GET to look for a text.".into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn check<'a>(&'a self, asked: Asked<'a>) -> BoxFuture<'a, Outcome> {
+        Box::pin(async move { Outcome::Found(check(asked).await) })
+    }
+}
+
+async fn check(asked: Asked<'_>) -> CheckResult {
     let started = Instant::now();
     let mut seen = Seen::default();
-    let mut result = match ask(policy, tls, monitor, &mut seen).await {
+    let mut result = match ask(asked, &mut seen).await {
         Ok(()) => {
             let millis = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
-            CheckResult::up(checked_at, millis)
+            CheckResult::up(asked.checked_at, millis)
         }
-        Err(reason) => CheckResult::down(checked_at, reason),
+        Err(reason) => CheckResult::down(asked.checked_at, reason),
     };
     result.status = seen.status;
-    result.cert_expires_at = seen.cert_expires_at;
+    result.expires_at = seen.cert_expires_at;
     result
 }
 
@@ -75,17 +152,19 @@ impl Seen {
 }
 
 /// Asks the monitor's address, and those it redirects to, until an answer is good.
-async fn ask(policy: &Policy, tls: &Tls, monitor: &Monitor, seen: &mut Seen) -> Result<(), String> {
-    let mut url = web_address(&monitor.address).map_err(|error| error.to_string())?;
-    let statuses = Statuses::parse(&monitor.statuses).map_err(|error| error.to_string())?;
-    let method = match monitor.method.as_str() {
+async fn ask(asked: Asked<'_>, seen: &mut Seen) -> Result<(), String> {
+    let settings = asked.settings;
+    let contains = settings.text("contains");
+    let mut url = web_address(settings.text("address")).map_err(|error| error.to_string())?;
+    let statuses = Statuses::parse(settings.text("statuses")).map_err(|error| error.to_string())?;
+    let method = match settings.text("method") {
         "GET" => Method::GET,
-        "HEAD" if monitor.contains.is_empty() => Method::HEAD,
+        "HEAD" if contains.is_empty() => Method::HEAD,
         "HEAD" => return Err("An answer to HEAD has no text to look for: the method must be GET.".into()),
         _ => return Err("The method must be GET or HEAD.".into()),
     };
-    let limit = Duration::from_secs(monitor.timeout_s.into());
-    let redirects = monitor.redirects.min(REDIRECTS);
+    let limit = asked.limit();
+    let redirects = settings.number("redirects").clamp(0, REDIRECTS);
 
     let mut followed = 0;
     loop {
@@ -96,7 +175,7 @@ async fn ask(policy: &Policy, tls: &Tls, monitor: &Monitor, seen: &mut Seen) -> 
         let identity = HeaderValue::from_static("identity");
         request.headers_mut().insert(ACCEPT_ENCODING, identity);
 
-        let answer = match exchange(policy, tls, &url, request, limit).await {
+        let answer = match asked.net.request(&url, request, limit).await {
             Ok(answer) => answer,
             Err(failure) => {
                 seen.certificate_ends(failure.cert_expires_at);
@@ -108,7 +187,7 @@ async fn ask(policy: &Policy, tls: &Tls, monitor: &Monitor, seen: &mut Seen) -> 
         seen.status = Some(status);
 
         if statuses.contains(status) {
-            return answer.holds(&monitor.contains).await;
+            return answer.holds(contains).await;
         }
         let location = answer.response.headers().get(LOCATION);
         let (301 | 302 | 303 | 307 | 308, Some(location)) = (status, location) else {
@@ -129,6 +208,47 @@ async fn ask(policy: &Policy, tls: &Tls, monitor: &Monitor, seen: &mut Seen) -> 
         }
         url = redirected(&url, location)?;
         followed += 1;
+    }
+}
+
+/// Reads the address of an HTTP monitor.
+pub fn web_address(text: &str) -> Result<Url, Unreadable> {
+    let url = Url::parse(text.trim()).map_err(|_| Unreadable("Write the whole address, as https://example.com."))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(Unreadable("The address starts with https:// or http://."));
+    }
+    if url.host().is_none() {
+        return Err(Unreadable("Write the whole address, as https://example.com."));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Unreadable("Leave the user and the password out of the address."));
+    }
+    Ok(url)
+}
+
+/// The HTTP statuses a monitor takes as a good answer: `200-299, 401`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Statuses(Vec<RangeInclusive<u16>>);
+
+impl Statuses {
+    pub fn parse(text: &str) -> Result<Self, Unreadable> {
+        let wrong = Unreadable("Write statuses from 100 to 599, as 200-299, 401.");
+        let status = |text: &str| match text.trim().parse::<u16>() {
+            Ok(status) if (100..=599).contains(&status) => Ok(status),
+            _ => Err(wrong),
+        };
+        text.split(',')
+            .map(|part| {
+                let (first, last) = part.split_once('-').unwrap_or((part, part));
+                let (first, last) = (status(first)?, status(last)?);
+                if first <= last { Ok(first..=last) } else { Err(wrong) }
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    pub fn contains(&self, status: u16) -> bool {
+        self.0.iter().any(|range| range.contains(&status))
     }
 }
 
@@ -388,7 +508,8 @@ mod tests {
 
     use super::*;
     use crate::checks::Checker;
-    use crate::monitor::Kind;
+    use crate::monitor::Monitor;
+    use crate::plugins::Net;
 
     const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nall is well";
 
@@ -397,14 +518,25 @@ mod tests {
         Checker {
             policy: Policy::allowing("127.0.0.0/8").unwrap(),
             tls: Tls::with_roots(RootCertStore::empty()),
+            ..Checker::default()
         }
     }
 
     fn monitor(address: impl Into<String>) -> Monitor {
-        Monitor {
-            address: address.into(),
-            ..Monitor::new(Kind::Http)
-        }
+        let mut monitor = Monitor::new(Http::default().about());
+        monitor.settings.set("address", address.into().as_str());
+        monitor
+    }
+
+    /// What the plugin finds, also with settings that the program would not let through.
+    async fn ask_of(checker: &Checker, monitor: &Monitor) -> CheckResult {
+        check(Asked {
+            settings: &monitor.settings,
+            checked_at: 7,
+            timeout_s: monitor.timeout_s,
+            net: Net::new(&checker.policy, &checker.tls),
+        })
+        .await
     }
 
     /// Reads the head of a request.
@@ -442,7 +574,7 @@ mod tests {
         let (address, _task) = serve(vec![answer.into()]).await;
         let mut monitor = monitor(format!("http://{address}/"));
         change(&mut monitor);
-        checker().check(&monitor).await
+        ask_of(&checker(), &monitor).await
     }
 
     fn reason(result: &CheckResult) -> &str {
@@ -458,13 +590,11 @@ mod tests {
     #[tokio::test]
     async fn a_good_answer_is_up() {
         let (address, task) = serve(vec![OK]).await;
-        let result = checker()
-            .check(&monitor(format!("http://{address}/health?x=1#top")))
-            .await;
+        let result = ask_of(&checker(), &monitor(format!("http://{address}/health?x=1#top"))).await;
         assert!(result.up, "{result:?}");
         assert!(result.millis.is_some());
         assert_eq!(
-            (result.status, result.reason, result.cert_expires_at),
+            (result.status, result.reason, result.expires_at),
             (Some(200), None, None)
         );
 
@@ -481,32 +611,42 @@ mod tests {
         let result = check_of(unwell, |_| {}).await;
         assert_eq!(reason(&result), "The status of the answer was 503.");
         assert_eq!(result.status, Some(503));
-        let result = check_of(unwell, |monitor| monitor.statuses = "200, 500-503".into()).await;
+        let result = check_of(unwell, |monitor| monitor.settings.set("statuses", "200, 500-503")).await;
         assert!(result.up, "{result:?}");
     }
 
     #[tokio::test]
     async fn the_text_is_looked_for() {
-        assert!(check_of(OK, |monitor| monitor.contains = "is well".into()).await.up);
-        let result = check_of(OK, |monitor| monitor.contains = "is ill".into()).await;
+        assert!(
+            check_of(OK, |monitor| monitor.settings.set("contains", "is well"))
+                .await
+                .up
+        );
+        let result = check_of(OK, |monitor| monitor.settings.set("contains", "is ill")).await;
         assert_eq!(reason(&result), "The answer does not hold the text.");
         assert_eq!(result.status, Some(200));
 
         let compressed = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\n\x1f\x01";
-        let result = check_of(compressed, |monitor| monitor.contains = "well".into()).await;
+        let result = check_of(compressed, |monitor| monitor.settings.set("contains", "well")).await;
         assert!(reason(&result).starts_with("The answer came compressed"), "{result:?}");
 
         let cut = "HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nall is";
-        let result = check_of(cut, |monitor| monitor.contains = "well".into()).await;
+        let result = check_of(cut, |monitor| monitor.settings.set("contains", "well")).await;
         assert_eq!(reason(&result), "The answer broke off before its end.");
     }
 
     #[tokio::test]
     async fn only_the_first_mebibyte_is_searched() {
         let answer = |before: usize| format!("HTTP/1.1 200 OK\r\n\r\n{}well{}", "-".repeat(before), "-".repeat(99));
-        let result = check_of(answer(BODY_LIMIT - 4), |monitor| monitor.contains = "well".into()).await;
+        let result = check_of(answer(BODY_LIMIT - 4), |monitor| {
+            monitor.settings.set("contains", "well")
+        })
+        .await;
         assert!(result.up, "{result:?}");
-        let result = check_of(answer(BODY_LIMIT - 3), |monitor| monitor.contains = "well".into()).await;
+        let result = check_of(answer(BODY_LIMIT - 3), |monitor| {
+            monitor.settings.set("contains", "well")
+        })
+        .await;
         assert_eq!(reason(&result), "The first MiB of the answer does not hold the text.");
     }
 
@@ -526,16 +666,16 @@ mod tests {
     async fn head_is_asked_without_a_text() {
         let (address, task) = serve(vec!["HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n"]).await;
         let mut monitor = monitor(format!("http://{address}/"));
-        monitor.method = "HEAD".into();
-        let result = checker().check(&monitor).await;
+        monitor.settings.set("method", "HEAD");
+        let result = ask_of(&checker(), &monitor).await;
         assert!(result.up, "{result:?}");
         assert!(task.await.unwrap()[0].starts_with("HEAD / HTTP/1.1\r\n"));
 
-        monitor.contains = "well".into();
-        let result = checker().check(&monitor).await;
+        monitor.settings.set("contains", "well");
+        let result = ask_of(&checker(), &monitor).await;
         assert!(reason(&result).contains("must be GET"), "{result:?}");
-        monitor.method = "DELETE".into();
-        let result = checker().check(&monitor).await;
+        monitor.settings.set("method", "DELETE");
+        let result = ask_of(&checker(), &monitor).await;
         assert_eq!(reason(&result), "The method must be GET or HEAD.");
     }
 
@@ -544,8 +684,8 @@ mod tests {
         let answers = || vec![redirect("/two?a=1"), redirect("three"), OK.to_owned()];
         let (address, task) = serve(answers()).await;
         let mut monitor = monitor(format!("http://{address}/one"));
-        monitor.redirects = 2;
-        let result = checker().check(&monitor).await;
+        monitor.settings.set("redirects", 2);
+        let result = ask_of(&checker(), &monitor).await;
         assert!(result.up, "{result:?}");
         assert_eq!(result.status, Some(200));
         let asked = task.await.unwrap();
@@ -557,9 +697,11 @@ mod tests {
             (0, "The status of the answer was 302, a redirect, and none is followed."),
         ] {
             let (address, _task) = serve(answers()).await;
-            monitor.address = format!("http://{address}/one");
-            monitor.redirects = redirects;
-            let result = checker().check(&monitor).await;
+            monitor
+                .settings
+                .set("address", format!("http://{address}/one").as_str());
+            monitor.settings.set("redirects", redirects);
+            let result = ask_of(&checker(), &monitor).await;
             assert_eq!(reason(&result), expected);
             assert_eq!(result.status, Some(302));
         }
@@ -569,14 +711,17 @@ mod tests {
     async fn redirects_have_a_limit_of_the_programs() {
         let (address, _task) = serve(vec![redirect("/"); 30]).await;
         let mut monitor = monitor(format!("http://{address}/"));
-        monitor.redirects = u32::MAX;
-        let result = checker().check(&monitor).await;
+        monitor.settings.set("redirects", i64::MAX);
+        let result = ask_of(&checker(), &monitor).await;
         assert_eq!(reason(&result), "It redirected more than 20 times.");
     }
 
     #[tokio::test]
     async fn a_redirect_may_be_the_good_answer() {
-        let result = check_of(redirect("http://10.0.0.1/"), |monitor| monitor.statuses = "302".into()).await;
+        let result = check_of(redirect("http://10.0.0.1/"), |monitor| {
+            monitor.settings.set("statuses", "302")
+        })
+        .await;
         assert!(result.up, "{result:?}");
     }
 
@@ -596,7 +741,7 @@ mod tests {
             policy: Policy::default(),
             ..checker()
         };
-        assert!(!strict.check(&monitor(format!("http://{address}/"))).await.up);
+        assert!(!ask_of(&strict, &monitor(format!("http://{address}/"))).await.up);
     }
 
     #[test]
@@ -640,7 +785,9 @@ mod tests {
         let mut monitor = monitor(format!("http://{}/?key=secret", listener.local_addr().unwrap()));
         monitor.timeout_s = 1;
         let started = Instant::now();
-        let result = checker().check(&monitor).await;
+        let Outcome::Found(result) = checker().check(&monitor).await else {
+            panic!("it was asked");
+        };
         assert_eq!(reason(&result), "No answer within 1 s.");
         assert!(started.elapsed() < Duration::from_secs(5));
     }
@@ -688,12 +835,12 @@ mod tests {
     async fn a_secure_answer_tells_when_the_certificate_ends() {
         let (port, checker, task) = secure("localhost", 2090, 2).await;
         let mut monitor = monitor(format!("https://localhost:{port}/"));
-        monitor.contains = "well".into();
+        monitor.settings.set("contains", "well");
         for _ in 0..2 {
-            let result = checker.check(&monitor).await;
+            let result = ask_of(&checker, &monitor).await;
             assert!(result.up, "{result:?}");
             assert_eq!(
-                result.cert_expires_at,
+                result.expires_at,
                 Some(date_time_ymd(2090, 1, 1).unix_timestamp() * 1000)
             );
         }
@@ -704,19 +851,53 @@ mod tests {
     #[tokio::test]
     async fn a_certificate_that_is_not_good_is_down() {
         let (port, trusting, _task) = secure("localhost", 2021, 1).await;
-        let result = trusting.check(&monitor(format!("https://localhost:{port}/"))).await;
+        let result = ask_of(&trusting, &monitor(format!("https://localhost:{port}/"))).await;
         assert!(reason(&result).contains("expired"), "{result:?}");
         assert_eq!(
-            result.cert_expires_at,
+            result.expires_at,
             Some(date_time_ymd(2021, 1, 1).unix_timestamp() * 1000)
         );
 
         let (port, trusting, _task) = secure("example.com", 2090, 1).await;
-        let result = trusting.check(&monitor(format!("https://localhost:{port}/"))).await;
+        let result = ask_of(&trusting, &monitor(format!("https://localhost:{port}/"))).await;
         assert!(reason(&result).contains("localhost"), "{result:?}");
-        assert_eq!((result.status, result.cert_expires_at), (None, None));
+        assert_eq!((result.status, result.expires_at), (None, None));
 
         let (port, _, _task) = secure("localhost", 2090, 1).await;
-        assert!(!checker().check(&monitor(format!("https://localhost:{port}/"))).await.up);
+        assert!(
+            !ask_of(&checker(), &monitor(format!("https://localhost:{port}/")))
+                .await
+                .up
+        );
+    }
+
+    #[test]
+    fn statuses_are_numbers_and_ranges() {
+        let statuses = Statuses::parse("200-299, 401").unwrap();
+        assert!(statuses.contains(200) && statuses.contains(299) && statuses.contains(401));
+        assert!(!statuses.contains(300) && !statuses.contains(400));
+        for wrong in ["", "abc", "99", "600", "299-200", "200,", "200-"] {
+            assert!(Statuses::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_web_address_is_whole_and_without_a_password() {
+        assert!(web_address(" https://example.com/health?x=1 ").is_ok());
+        for wrong in [
+            "",
+            "example.com",
+            "ftp://example.com",
+            "https://",
+            "https://ana:secret@example.com",
+        ] {
+            assert!(web_address(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_shown_address_has_no_query() {
+        let settings = Settings::default().with("address", "https://example.com/health?token=secret");
+        assert_eq!(Http::default().address(&settings), "https://example.com/health?…");
     }
 }

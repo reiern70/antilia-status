@@ -27,7 +27,7 @@ fn allowed(monitor: &Monitor) -> i64 {
 impl Store {
     /// The monitor whose job calls the address with `key`.
     pub async fn monitor_of_report_key(&self, key: &str) -> Result<Option<Monitor>, sqlx::Error> {
-        sqlx::query_as("SELECT * FROM monitor WHERE report_key = ? AND kind = 'report'")
+        sqlx::query_as("SELECT * FROM monitor WHERE report_key = ?")
             .bind(key)
             .fetch_optional(self.pool())
             .await
@@ -61,7 +61,7 @@ impl Store {
         let now = now();
         let state: Option<(i64, Option<i64>)> = sqlx::query_as(
             "SELECT next_check_at, reported_at FROM monitor_state JOIN monitor ON monitor.id = monitor_id
-             WHERE monitor_id = ? AND revision = ? AND kind = 'report' AND NOT paused",
+             WHERE monitor_id = ? AND revision = ? AND report_key IS NOT NULL AND NOT paused",
         )
         .bind(monitor.id)
         .bind(monitor.revision)

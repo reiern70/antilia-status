@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::bell::{CHANGED, Changes};
 use crate::chart;
-use crate::monitor::Kind;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams, span};
 use crate::pages::rows::{DONE, tell, write};
 use crate::pages::{admin_layout, database, store};
@@ -75,10 +74,7 @@ impl From<&Listed> for Row {
         Self {
             id: monitor.id,
             name: monitor.name.clone(),
-            address: match monitor.kind {
-                Kind::Report => "A job that reports".into(),
-                Kind::Http | Kind::Tcp | Kind::Dns => monitor.shown_address(),
-            },
+            address: monitor.address.clone(),
             state: state.word(),
             class: state.class(),
             every: format!("Every {}", span(monitor.interval_s)),

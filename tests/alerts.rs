@@ -10,7 +10,6 @@ use antilia_status::alerts::{ChannelKind, queue};
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
 use antilia_status::incidents::IncidentEvent::{Closed, Opened};
-use antilia_status::monitor::Kind;
 use antilia_status::store::{Delivery, Store};
 use common::{Site, monitor, store};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -119,7 +118,7 @@ async fn add_email(store: &Store, address: &str) {
 /// Adds the monitor «Shop» with an incident, which it gives.
 async fn incident(store: &Store) -> i64 {
     let shop = store
-        .add_monitor(&monitor("Shop", Kind::Http, "https://shop.example"))
+        .add_monitor(&monitor("Shop", "http", "https://shop.example"))
         .await
         .unwrap();
     sqlx::query_scalar(

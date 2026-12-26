@@ -7,18 +7,17 @@ CREATE TABLE monitor (
     -- Grows with each change of the settings: a check begun before a change records nothing after it.
     revision         INTEGER NOT NULL DEFAULT 1,
     name             TEXT    NOT NULL,
-    kind             TEXT    NOT NULL CHECK (kind IN ('http', 'tcp', 'dns', 'report')),
+    -- The id of its plugin, which may be gone.
+    kind             TEXT    NOT NULL,
+    -- What the plugin shows for the settings, without a secret.
     address          TEXT    NOT NULL,
+    -- A JSON object with what the plugin declares.
+    settings         TEXT    NOT NULL,
     interval_s       INTEGER NOT NULL,
     timeout_s        INTEGER NOT NULL,
     paused           INTEGER NOT NULL DEFAULT 0,
     failures_to_open INTEGER NOT NULL,
-    method           TEXT    NOT NULL,
-    statuses         TEXT    NOT NULL,
-    contains         TEXT    NOT NULL,
-    redirects        INTEGER NOT NULL,
-    cert_days        INTEGER NOT NULL,
-    expected_ip      TEXT    NOT NULL,
+    -- The secret in the address where its results are reported, NULL when it is asked for them.
     report_key       TEXT    UNIQUE,
     public           INTEGER NOT NULL DEFAULT 0,
     public_name      TEXT    NOT NULL,
@@ -36,9 +35,13 @@ CREATE TABLE monitor_state (
     up              INTEGER,
     millis          INTEGER,
     reason          TEXT,
-    cert_expires_at INTEGER,
+    -- When something the checks saw ends, as a certificate.
+    expires_at      INTEGER,
     -- When the job last reported.
-    reported_at     INTEGER
+    reported_at     INTEGER,
+    -- Why the last check could not be made, which says nothing of the service, and how many in a row could not.
+    cannot_check        TEXT,
+    cannot_check_in_row INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE check_result (
@@ -100,6 +103,19 @@ CREATE TABLE incident_note (
 
 CREATE INDEX incident_note_of_incident ON incident_note (incident_id, written_at);
 
+-- A time in which a monitor could not be checked, for so long that the administrator is told. It is no incident.
+CREATE TABLE blind (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    monitor_id INTEGER NOT NULL REFERENCES monitor (id) ON DELETE CASCADE,
+    reason     TEXT    NOT NULL,
+    began_at   INTEGER NOT NULL,
+    ended_at   INTEGER
+);
+
+CREATE UNIQUE INDEX blind_now ON blind (monitor_id) WHERE ended_at IS NULL;
+-- For the deletion of a monitor, which looks for all of them.
+CREATE INDEX blind_of_monitor ON blind (monitor_id);
+
 -- Where alerts go.
 CREATE TABLE channel (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,18 +133,23 @@ CREATE TABLE delivery (
     -- AUTOINCREMENT, so that an attempt under way when its alert is deleted never marks another as sent.
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     channel_id      INTEGER NOT NULL REFERENCES channel (id) ON DELETE CASCADE,
-    incident_id     INTEGER NOT NULL REFERENCES incident (id) ON DELETE CASCADE,
+    -- What it tells of: one of the two.
+    incident_id     INTEGER REFERENCES incident (id) ON DELETE CASCADE,
+    blind_id        INTEGER REFERENCES blind (id) ON DELETE CASCADE,
     event           TEXT    NOT NULL CHECK (event IN ('opened', 'closed')),
     attempts        INTEGER NOT NULL DEFAULT 0,
     -- NULL once it was sent, or given up.
     next_attempt_at INTEGER,
     sent_at         INTEGER,
     last_error      TEXT,
-    UNIQUE (channel_id, incident_id, event)
+    CHECK ((incident_id IS NULL) <> (blind_id IS NULL)),
+    UNIQUE (channel_id, incident_id, event),
+    UNIQUE (channel_id, blind_id, event)
 );
 
 -- For the end of an incident, which looks for its alerts.
 CREATE INDEX delivery_of_incident ON delivery (incident_id);
+CREATE INDEX delivery_of_blind ON delivery (blind_id);
 CREATE INDEX delivery_waiting ON delivery (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
 
 CREATE TABLE maintenance (

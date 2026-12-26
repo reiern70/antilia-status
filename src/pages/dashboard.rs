@@ -12,13 +12,13 @@ use bails::{
 
 use crate::bell::{CHANGED, Changes};
 use crate::chart::{self, BARS, Point};
-use crate::checks::certificate;
+use crate::checks::Checker;
 use crate::figures::{Summary, last_day, percent};
-use crate::monitor::Kind;
 use crate::now;
 use crate::pages::monitor::MonitorPage;
 use crate::pages::monitors::MonitorsPage;
-use crate::pages::{Id, admin_layout, database, store};
+use crate::pages::{Id, admin_layout, database, plugins, store};
+use crate::plugins::Plugins;
 use crate::state::State;
 use crate::store::{Span, Store, Watched};
 
@@ -40,7 +40,8 @@ struct Row {
     watched: Watched,
     last_day: Summary,
     points: Vec<Point>,
-    now: i64,
+    /// What there is to say of what expires soon.
+    warning: Option<String>,
 }
 
 type View = Loaded<(), Board>;
@@ -71,22 +72,8 @@ impl Row {
         }
     }
 
-    /// What there is to say of the certificate, when it ends soon.
-    fn certificate(&self) -> Option<String> {
-        let monitor = &self.watched.monitor;
-        let expires_at = self
-            .watched
-            .known
-            .cert_expires_at
-            .filter(|_| monitor.kind == Kind::Http);
-        certificate::warning(expires_at, monitor.cert_days, self.now)
-    }
-
     fn address(&self) -> String {
-        match self.watched.monitor.kind {
-            Kind::Report => "A job that reports".into(),
-            _ => self.watched.monitor.shown_address(),
-        }
+        self.watched.monitor.address.clone()
     }
 }
 
@@ -108,7 +95,7 @@ fn of<T: Default + 'static>(id: i64, read: fn(&Row) -> T) -> impl Fn(&View) -> T
     move |page| page.data().rows.get(&id).map(read).unwrap_or_default()
 }
 
-async fn load(store: &Store, now: i64) -> Result<Board, sqlx::Error> {
+async fn load(store: &Store, plugins: &Plugins, now: i64) -> Result<Board, sqlx::Error> {
     let watched = store.watched().await?;
     let order: Vec<i64> = watched.iter().map(|watched| watched.monitor.id).collect();
     let mut hours = store.summaries_of(&order, Span::Hour, last_day(now), now + 1).await?;
@@ -118,10 +105,10 @@ async fn load(store: &Store, now: i64) -> Result<Board, sqlx::Error> {
         .map(|watched| {
             let id = watched.monitor.id;
             let row = Row {
+                warning: plugins.warning(&watched.monitor, watched.known.expires_at, now),
                 watched,
                 last_day: Summary::sum(hours.remove(&id).unwrap_or_default()),
                 points: points.remove(&id).unwrap_or_default(),
-                now,
             };
             (id, row)
         })
@@ -140,7 +127,9 @@ impl DataPage for DashboardPage {
 
     async fn load(_state: &(), cx: &PageContext<'_>) -> Result<Board> {
         let store = store(cx.extension::<Store>())?;
-        load(&store, now()).await.map_err(database)
+        load(&store, &plugins(cx.extension::<Checker>())?, now())
+            .await
+            .map_err(database)
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
@@ -173,8 +162,8 @@ impl DataPage for DashboardPage {
                                     },
                                 ),
                                 address: Label::new(of(id, Row::address)),
-                                certificate: Label::new(of(id, |row| row.certificate().unwrap_or_default()))
-                                    .visible_when(of(id, |row| row.certificate().is_some())),
+                                certificate: Label::new(of(id, |row| row.warning.clone().unwrap_or_default()))
+                                    .visible_when(of(id, |row| row.warning.is_some())),
                                 bars: TrustedLabel::new(move |page: &View| {
                                     chart::bars(page.data().rows.get(&id).map_or(&[], |row| &row.points))
                                 })

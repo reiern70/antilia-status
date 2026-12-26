@@ -11,15 +11,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::bell::{CHANGED, Changes};
 use crate::chart;
-use crate::checks::certificate;
+use crate::checks::Checker;
 use crate::figures::{self, DAY, HOUR, Summary, last_day, percent};
 use crate::incidents::Incident;
-use crate::monitor::{Kind, Monitor};
+use crate::monitor::Monitor;
 use crate::now;
 use crate::pages::incident::IncidentPage;
 use crate::pages::incidents::when;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
-use crate::pages::{Id, admin_layout, database, store, time};
+use crate::pages::{Id, admin_layout, database, plugins, store, time};
+use crate::plugins::Plugins;
 use crate::state::State;
 use crate::store::{Keep, MonitorState, ResultOrder, Span, Store, StoredResult, Wanted};
 
@@ -145,7 +146,8 @@ pub struct Found {
     sum: Summary,
     incidents: Vec<Incident>,
     results: TableData<Row>,
-    now: i64,
+    /// What there is to say of what expires soon.
+    warning: Option<String>,
 }
 
 /// A result as the table shows it.
@@ -266,7 +268,8 @@ impl DataPage for MonitorPage {
 
     async fn load(looking: &Looking, cx: &PageContext<'_>) -> Result<Found> {
         let results = reading().load(&Results, &looking.table, cx).await?;
-        find(&store(cx.extension())?, looking.at(), results, now())
+        let plugins = plugins(cx.extension::<Checker>())?;
+        find(&store(cx.extension())?, &plugins, looking.at(), results, now())
             .await
             .map_err(database)?
             .ok_or_else(no_monitor)
@@ -303,10 +306,10 @@ impl DataPage for MonitorPage {
                     id: Some(page.at().id),
                     kind: None,
                 }),
-                address: Label::new(|page: &Shown| address(&page.data().monitor)),
+                address: Label::new(|page: &Shown| page.data().monitor.address.clone()),
                 last: Label::new(|page: &Shown| last(page.data())),
-                certificate: Label::new(|page: &Shown| warning(page.data()).unwrap_or_default())
-                    .visible_when(|page: &Shown| warning(page.data()).is_some()),
+                certificate: Label::new(|page: &Shown| page.data().warning.clone().unwrap_or_default())
+                    .visible_when(|page: &Shown| page.data().warning.is_some()),
                 periods: ListView::new(
                     |_: &Shown| (0..Period::ALL.len()).collect::<Vec<_>>(),
                     |n: usize| live::Periods {
@@ -410,7 +413,13 @@ impl DataPage for MonitorPage {
 }
 
 /// What the page shows of `looking` at `now`; `None` when there is no such monitor.
-async fn find(store: &Store, looked: &Looked, results: TableData<Row>, now: i64) -> Result<Option<Found>, sqlx::Error> {
+async fn find(
+    store: &Store,
+    plugins: &Plugins,
+    looked: &Looked,
+    results: TableData<Row>,
+    now: i64,
+) -> Result<Option<Found>, sqlx::Error> {
     let id = looked.id;
     let Some(monitor) = store.monitor(id).await? else {
         return Ok(None);
@@ -425,44 +434,38 @@ async fn find(store: &Store, looked: &Looked, results: TableData<Row>, now: i64)
             (rows, sum)
         }
     };
+    let known = store.state(id).await?;
+    let expires_at = known.as_ref().and_then(|known| known.expires_at);
     Ok(Some(Found {
+        warning: plugins.warning(&monitor, expires_at, now),
         state: store.states(Some(id), now).await?.remove(&id).unwrap_or_default(),
-        known: store.state(id).await?,
+        known,
         steps: figures::last(&rows, step, count, now),
         sum,
         incidents: store.incidents_of(id, INCIDENTS).await?,
         results,
         monitor,
-        now,
     }))
 }
 
-fn address(monitor: &Monitor) -> String {
-    match monitor.kind {
-        Kind::Report => "A job that reports by itself".into(),
-        _ => monitor.shown_address(),
-    }
-}
-
-/// The last check in words: `Last checked 2026-12-26 14:05 UTC: 87 ms`.
+/// The last check in words: `Last checked 2026-12-26 14:05 UTC: 87 ms`, and before it why none can be made now.
 fn last(found: &Found) -> String {
     let Some(state) = &found.known else {
         return String::new();
     };
+    let cannot = match &state.cannot_check {
+        Some(reason) => format!("It cannot be checked: {reason} "),
+        None => String::new(),
+    };
     let Some(checked_at) = state.checked_at else {
-        return String::new();
+        return cannot;
     };
     let found = match (state.up, &state.reason, state.millis) {
         (Some(false), Some(reason), _) => format!(": {reason}"),
         (Some(true), _, Some(millis)) => format!(": {}", chart::duration(millis.into())),
         _ => String::new(),
     };
-    format!("Last checked {}{found}", time(checked_at))
-}
-
-fn warning(found: &Found) -> Option<String> {
-    let state = found.known.as_ref().filter(|_| found.monitor.kind == Kind::Http)?;
-    certificate::warning(state.cert_expires_at, found.monitor.cert_days, found.now)
+    format!("{cannot}Last checked {}{found}", time(checked_at))
 }
 
 #[allow(clippy::cast_precision_loss)]

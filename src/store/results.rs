@@ -114,10 +114,14 @@ pub struct MonitorState {
     pub millis: Option<u32>,
     /// Why the last check failed, for the administrator alone.
     pub reason: Option<String>,
-    /// When the certificate last seen ends.
-    pub cert_expires_at: Option<i64>,
+    /// When what the checks last saw ends, as a certificate.
+    pub expires_at: Option<i64>,
     /// When the job last reported.
     pub reported_at: Option<i64>,
+    /// Why the last check could not be made, for the administrator alone. The last result is of before.
+    pub cannot_check: Option<String>,
+    /// How many checks in a row could not be made.
+    pub cannot_check_in_row: u32,
 }
 
 /// For how many days the history is kept.
@@ -174,10 +178,8 @@ impl Store {
 
     async fn keep(&self, monitor: &Monitor, result: &CheckResult, next: Option<i64>) -> Result<Recorded, sqlx::Error> {
         let mut result = result.clone();
-        if let Some(reason) = &mut result.reason
-            && let Some((end, _)) = reason.char_indices().nth(LONGEST_REASON)
-        {
-            reason.truncate(end);
+        if let Some(reason) = &mut result.reason {
+            shorten(reason);
         }
         let result = &result;
 
@@ -229,7 +231,8 @@ impl Store {
         // A check that saw no certificate, as of a site that is down, leaves the last one seen.
         sqlx::query(
             "UPDATE monitor_state SET failures_in_row = ?1, checked_at = ?2, up = ?3, millis = ?4, reason = ?5,
-                 cert_expires_at = coalesce(?6, cert_expires_at), next_check_at = coalesce(?7, next_check_at)
+                 expires_at = coalesce(?6, expires_at), next_check_at = coalesce(?7, next_check_at),
+                 cannot_check = NULL, cannot_check_in_row = 0
              WHERE monitor_id = ?8",
         )
         .bind(failures_in_row)
@@ -237,7 +240,7 @@ impl Store {
         .bind(result.up)
         .bind(result.millis)
         .bind(&result.reason)
-        .bind(result.cert_expires_at)
+        .bind(result.expires_at)
         .bind(next)
         .bind(monitor.id)
         .execute(&mut *write)
@@ -250,6 +253,29 @@ impl Store {
         };
         write.commit().await?;
         Ok(Recorded::Kept(event))
+    }
+
+    /// Keeps that a check of `monitor` could not be made, for `reason`, and plans the next one at `next`. It is no
+    /// result: the last one, the failures in a row and an incident stay as they are. `false`, and nothing written, when
+    /// the monitor was changed, paused or deleted meanwhile.
+    pub async fn cannot_check(&self, monitor: &Monitor, reason: &str, next: i64) -> Result<bool, sqlx::Error> {
+        let mut reason = reason.to_owned();
+        shorten(&mut reason);
+        let mut write = self.write().await?;
+        let kept = sqlx::query(
+            "UPDATE monitor_state SET cannot_check = ?1, cannot_check_in_row = cannot_check_in_row + 1,
+                 next_check_at = ?2
+             WHERE monitor_id = (SELECT id FROM monitor WHERE id = ?3 AND revision = ?4 AND NOT paused)",
+        )
+        .bind(reason)
+        .bind(next)
+        .bind(monitor.id)
+        .bind(monitor.revision)
+        .execute(&mut *write)
+        .await?
+        .rows_affected();
+        write.commit().await?;
+        Ok(kept > 0)
     }
 
     /// What is known of `monitor` now, unless it was deleted.
@@ -375,6 +401,13 @@ impl Store {
                 .await?;
         }
         Ok(removed)
+    }
+}
+
+/// Cuts `reason` at the most characters that are kept.
+fn shorten(reason: &mut String) {
+    if let Some((end, _)) = reason.char_indices().nth(LONGEST_REASON) {
+        reason.truncate(end);
     }
 }
 

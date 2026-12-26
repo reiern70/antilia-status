@@ -5,7 +5,8 @@
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
 use antilia_status::login::{SignedIn, Visit};
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
+use antilia_status::plugins::Plugins;
 use antilia_status::store::Store;
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
 use bails::Mode;
@@ -28,9 +29,14 @@ pub struct Site {
 
 impl Site {
     pub async fn new() -> Self {
+        Self::with(Checker::default()).await
+    }
+
+    /// A site whose monitors `checker` checks.
+    pub async fn with(checker: Checker) -> Self {
         let (store, folder) = store().await;
         let bell = Bell::default();
-        let app = antilia_status::app(store.clone(), bell.clone(), Checker::default())
+        let app = antilia_status::app(store.clone(), bell.clone(), checker)
             .mode(Mode::Development)
             .build();
         // A hash that takes no time, unlike those the program makes.
@@ -81,11 +87,15 @@ pub async fn store() -> (Store, TempDir) {
     (store, folder)
 }
 
-/// A monitor to add: `name`, which asks `address`.
-pub fn monitor(name: &str, kind: Kind, address: &str) -> Monitor {
-    Monitor {
-        name: name.into(),
-        address: address.into(),
-        ..Monitor::new(kind)
+/// A monitor to add: `name`, of the plugin `kind`, which asks `address`.
+pub fn monitor(name: &str, kind: &str, address: &str) -> Monitor {
+    let plugins = Plugins::built_in();
+    let plugin = plugins.get(kind).unwrap();
+    let mut monitor = Monitor::new(plugin.about());
+    monitor.name = name.into();
+    if !address.is_empty() {
+        monitor.settings.set("address", address);
     }
+    monitor.address = plugin.address(&monitor.settings);
+    monitor
 }
