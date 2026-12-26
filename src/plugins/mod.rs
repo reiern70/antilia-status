@@ -1,10 +1,15 @@
-//! What a plugin is: the one thing that knows a kind of monitor. `docs/plugins-design.md` says why it is so.
+//! What a plugin is: the one thing that knows a kind of monitor. `docs/plugins.md` tells how to write one, and
+//! `docs/plugins-design.md` why it is so.
 //!
 //! The core knows no kind. It keeps the schedule, the time limit, the incidents, the alerts, the history and the policy
 //! of private addresses, and asks the [`Plugin`] of a monitor for the rest.
-
 //!
 //! To compile one in, write it as [`checks::tcp`](crate::checks::tcp) is, and name it in [`Plugins::built_in`].
+
+/// Compiles the example of the guide.
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/plugins.md")]
+struct Guide;
 
 pub mod confine;
 pub mod program;

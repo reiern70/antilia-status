@@ -1,7 +1,18 @@
 # Plugins
 
-Each kind of thing that Antilia Status monitors is a plugin. Four are compiled in. Another one may be a program of yours, in
-any language.
+Each kind of thing that Antilia Status monitors is a plugin. The plugin knows its settings and how to check once. The server
+does the rest for all of them: the form, the schedule, the time limit, the incidents, the alerts, the history and the pages.
+
+There are two ways to add one:
+
+| | A program in a folder | Compiled in |
+|---|---|---|
+| Written in | any language | Rust, in this repository |
+| Added by | the server's owner, who puts a file into a folder | a pull request, and a new build |
+| Its connections | its own: nothing keeps it from your private network | the server's, held to `ANTILIA_ALLOWED_NETWORKS` |
+| Good for | what only you need, or what a tool of yours can check already | what many need |
+
+The first and longer part here is on programs; [the second](#a-plugin-that-is-compiled-in) on what is compiled in.
 
 ## A program is trusted code
 
@@ -167,3 +178,99 @@ comes by the standard input, since other users of the machine may read the argum
 way to what you start.
 
 The database keeps it as it is, as it keeps the password of the mail server.
+
+## A plugin that is compiled in
+
+It is a type with the trait `Plugin` of [src/plugins/mod.rs](../src/plugins/mod.rs). This one looks whether a mail server
+greets, as it should with `220`. The tests compile it:
+
+```rust
+use std::time::Instant;
+
+use antilia_status::checks::CheckResult;
+use antilia_status::plugins::settings::{Setting, Settings};
+use antilia_status::plugins::{About, Asked, Outcome, Plugin, Results, Starts};
+use bails::BoxFuture;
+use tokio::io::AsyncReadExt;
+use url::Host;
+
+/// The plugin of a mail server that others send to.
+pub struct Smtp(About);
+
+impl Default for Smtp {
+    fn default() -> Self {
+        Self(About {
+            id: "smtp".into(),
+            name: "Mail server".into(),
+            results: Results::Asked,
+            settings: vec![
+                Setting::text("host", "Host", 253).required().leads().example("mx.example.com"),
+                Setting::number("port", "Port", 1, 65535, 25).leads(),
+            ],
+            starts: Starts::ASKED,
+            expires: None,
+        })
+    }
+}
+
+impl Plugin for Smtp {
+    fn about(&self) -> &About {
+        &self.0
+    }
+
+    fn address(&self, settings: &Settings) -> String {
+        format!("{}:{}", settings.text("host"), settings.number("port"))
+    }
+
+    fn check<'a>(&'a self, asked: Asked<'a>) -> BoxFuture<'a, Outcome> {
+        Box::pin(async move {
+            let began = Instant::now();
+            Outcome::Found(match greeting(asked).await {
+                Ok(greeting) if greeting == *b"220" => {
+                    let millis = began.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
+                    CheckResult::up(asked.checked_at, millis)
+                }
+                Ok(_) => CheckResult::down(asked.checked_at, "The mail server does not take mail now."),
+                Err(why) => CheckResult::down(asked.checked_at, why),
+            })
+        })
+    }
+}
+
+/// The first three characters that the server says.
+async fn greeting(asked: Asked<'_>) -> Result<[u8; 3], String> {
+    let host = Host::parse(asked.settings.text("host").trim()).map_err(|_| "The host is not a name.")?;
+    let port = u16::try_from(asked.settings.number("port")).map_err(|_| "The port is not one.")?;
+    let mut stream = asked.net.connect(&host, port, asked.limit()).await?;
+    let mut greeting = [0; 3];
+    let read = stream.read_exact(&mut greeting).await;
+    read.map_err(|_| "The mail server closed the connection.")?;
+    Ok(greeting)
+}
+```
+
+To add yours:
+
+1. Write it as a file of `src/checks`, with `crate::` for `antilia_status::`, and name the module in `src/checks/mod.rs`.
+2. Add it to `Plugins::built_in` in `src/plugins/mod.rs`. The pages offer the plugins in that order.
+3. Test it against a small server of the test's own on `127.0.0.1`, which `Policy::allowing` opens, as the tests of
+   [src/checks/tcp.rs](../src/checks/tcp.rs) do: what is up, what is down, and an answer that makes no sense.
+
+No page, no table and not the scheduler change. What to keep to:
+
+- **Connections** come from `asked.net` alone: `connect` for TCP, `request` for HTTP, `resolve` to look at addresses.
+  Another way, such as `TcpStream::connect` or a client that resolves names itself, goes around the block on private
+  addresses. `clippy` refuses the usual ones, and a review must find the others.
+- **What answers is not trusted.** Read a bounded part of it. Follow no address it gives, unless through `asked.net` again.
+- **Time**: the server drops the check at the time limit, which counts as a failure. Do not block the thread: no
+  `std::thread::sleep`, no file or name looked up without `await`.
+- **`Outcome::Found`** is for what tells of the service, good or bad. **`Outcome::CannotCheck`** is for what tells nothing of
+  it, such as settings that make no sense together. A plugin that panics cannot check either.
+- **A reason** is for the administrator, in plain words and one sentence. It has no secret, and neither has what `address`
+  gives: that is on the pages of the administrator, and is searched.
+- **The ids**, of the plugin and of its settings, are kept with each monitor. Never change one or give it another meaning.
+- **Settings** have the types told above. `Setting::secret` is never shown again, and `leads()` marks what says where the
+  check goes. `read_by` adds a function that reads a text, `Plugin::judge` is for what needs several settings, and
+  `About::expires` warns of what ends.
+- **`Results::ComeIn`** is for a kind whose results are reported to the server, as the job that reports: the server gives
+  each monitor a secret address, and never calls `check`.
