@@ -12,7 +12,7 @@ on:
       - src/config.rs
       - src/main.rs
   push:
-    branches: [main]
+    branches: [main, skeleton]
 
 permissions:
   contents: read
