@@ -31,7 +31,8 @@ else: put a file it needs beside it. The whole list is in [src/plugins/confine.r
 This is what stays open:
 
 - The network, as told above, and the sockets of other services in the file system.
-- A look at whether a file is there, how large it is and when it changed. The mode and the times of a file that belongs to
+- A look at whether a file is there, how large it is and when it changed, for any file whose path it knows. That is enough
+  to check, for one, that a backup is of last night. The mode and the times of a file that belongs to
   the server's user can also be changed: Landlock does not cover that, so a program can make the server's files unusable,
   or let other users of the machine read them.
 - Before Linux 6.12, signals: a program can stop the server.
