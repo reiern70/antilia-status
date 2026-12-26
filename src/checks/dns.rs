@@ -104,7 +104,7 @@ fn judge(name: &str, found: impl Iterator<Item = IpAddr>, expected: Option<IpAdd
 }
 
 /// Why the resolver found nothing for `name`. Rust gives its error as a text alone, which differs between C libraries.
-fn why_not_found(name: &str, error: &io::Error) -> String {
+pub fn why_not_found(name: &str, error: &io::Error) -> String {
     let text = error.to_string();
     // glibc's, then musl's.
     if text.contains("Temporary failure in name resolution") || text.contains("Try again") {

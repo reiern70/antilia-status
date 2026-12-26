@@ -9,9 +9,9 @@ There are three ways to add one:
 |---|---|---|---|
 | Written in | Rust, or what else makes plain [WebAssembly](#a-module-in-webassembly) | any language | Rust, in this repository |
 | Added by | the server's owner, who puts a file into a folder | the same | a pull request, and a new build |
-| Its connections | the server's, over HTTP and HTTPS alone, held to `ANTILIA_ALLOWED_NETWORKS` | its own: nothing keeps it from your private network | the server's, held to `ANTILIA_ALLOWED_NETWORKS` |
+| Its connections | the server's, over HTTP and TCP, with TLS or without, held to `ANTILIA_ALLOWED_NETWORKS` | its own: nothing keeps it from your private network | the server's, held to `ANTILIA_ALLOWED_NETWORKS` |
 | What it sees of the machine | nothing, on every system | what [Linux lets it](#what-it-is-kept-from) | all that the server does |
-| Good for | what asks over HTTP, also when somebody else wrote it, and in the Docker image | what a tool of yours can check already, and what is not HTTP | what many need |
+| Good for | what asks over HTTP or TCP, also when somebody else wrote it, and in the Docker image | what a tool of yours can check already, and what is neither, as ping | what many need |
 
 What comes first is on programs. A [module](#a-module-in-webassembly) speaks the same JSON, and is told after them; what is
 [compiled in](#a-plugin-that-is-compiled-in) comes last.
@@ -193,9 +193,10 @@ The database keeps it as it is, as it keeps the password of the mail server.
 ## A module in WebAssembly
 
 A module computes in a memory of its own and reaches nothing else: no file, no environment, no clock and no random
-numbers. Its one way out is to ask the server for a request over HTTP, which the server makes as it makes its own: only
-to the addresses that `ANTILIA_ALLOWED_NETWORKS` allows. So one that somebody else wrote can do less harm than a program.
-It still gets the settings of its monitors, their secrets with them, and can send them to any address that is allowed.
+numbers. Its one way out is to ask the server for a request over HTTP, a connection over TCP or the addresses of a name.
+The server makes the connections as it makes its own: only to the addresses that `ANTILIA_ALLOWED_NETWORKS` allows. So
+one that somebody else wrote can do less harm than a program. It still gets the settings of its monitors, their secrets
+with them, and can send them to any address that is allowed.
 
 ### Writing one in Rust
 
@@ -217,6 +218,18 @@ match antilia::http(&request) {
 }
 ```
 
+What does not speak HTTP is asked over a connection, which is read and written as any other in Rust. `true` would have it
+secure from its beginning, as on the ports 465 and 993; there is no STARTTLS, which begins without:
+
+```rust,ignore
+let mut connection = Connection::to("mx.example.com", 25, false)?;
+let mut greeting = [0; 3];
+connection.read_exact(&mut greeting)?;
+```
+
+[examples/wasm-mail-server](../examples/wasm-mail-server) is a whole one, which looks whether a mail server greets.
+`antilia::resolve` gives the addresses of a name, private ones too. They are to be looked at: connect by the name.
+
 Build it, and put it into the folder:
 
 ```sh
@@ -228,9 +241,13 @@ sudo install -o root -g root -m 644 target/wasm32-unknown-unknown/release/health
 
 ### What to keep to
 
-- **Requests**: no redirect is followed; the answer says where it leads. An address that is not allowed, or a server that
-  does not answer, comes back as an `error` in plain words, which is a good reason to give. At most 10 in one check, and
-  the first 256 KiB of the body of each answer.
+- **Requests**: no redirect is followed; the answer says where it leads. An address that is not allowed, or a server
+  that does not answer, comes back as an `error` in plain words, which is a good reason to give. A check has the first
+  256 KiB of the body of each answer.
+- **Connections** carry bytes, 1 MiB in one check, read and written together. One read gives 64 KiB at most, and 0 bytes at
+  the end. The server closes them when the check ends. One that waits for a server that says nothing is ended by the time
+  limit, which is a failure.
+- **10 in one check**, requests, connections and names together.
 - **Time**: the module has no clock. `millis` of an answer says how long its request took.
 - **Nothing is kept** from one check to the next.
 - **The log**: `antilia::log` writes a line to the log of the server, and a panic writes there what it was. The last 4 KiB

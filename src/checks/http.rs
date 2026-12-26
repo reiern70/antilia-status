@@ -297,15 +297,19 @@ impl Tls {
             .expect("ring has the default versions of TLS")
             .with_root_certificates(roots)
             .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
         // A resumed session shows the certificate of the first one and does not judge it again: a check would miss that
         // it ended, or that it was renewed.
         config.resumption = Resumption::disabled();
         Self(Arc::new(config))
     }
 
-    /// Makes `tcp`, a connection to `host`, secure.
-    async fn connect(&self, host: &Host, tcp: TcpStream) -> Result<TlsStream<TcpStream>, Failure> {
+    /// Makes `tcp`, a connection to `host`, secure, to speak one of `protocols` over it; none names none to the server.
+    async fn connect(
+        &self,
+        host: &Host,
+        tcp: TcpStream,
+        protocols: Vec<Vec<u8>>,
+    ) -> Result<TlsStream<TcpStream>, Failure> {
         let name = match host {
             Host::Domain(name) => {
                 ServerName::try_from(name.clone()).map_err(|_| format!("{host} is not the name of a server."))?
@@ -314,6 +318,7 @@ impl Tls {
             Host::Ipv6(ip) => ServerName::from(IpAddr::from(*ip)),
         };
         TlsConnector::from(self.0.clone())
+            .with_alpn(protocols)
             .connect(name, tcp)
             .await
             .map_err(|error| Failure {
@@ -381,15 +386,11 @@ pub(crate) async fn exchange(
     headers.insert(USER_AGENT, agent);
     headers.insert(CONNECTION, HeaderValue::from_static("close"));
 
-    let tcp = policy.connect(&host, port, limit).await?;
-    let (stream, cert_expires_at): (Box<dyn Stream>, _) = if url.scheme() == "https" {
-        let secure = tls.connect(&host, tcp).await?;
-        let chain = secure.get_ref().1.peer_certificates();
-        let ends = chain.and_then(|chain| certificate::expires_at(chain.first()?));
-        (Box::new(secure), ends)
-    } else {
-        (Box::new(tcp), None)
-    };
+    let secure = (url.scheme() == "https").then(|| (tls, vec![b"http/1.1".to_vec()]));
+    let Opened {
+        stream,
+        cert_expires_at,
+    } = open(policy, secure, &host, port, limit).await?;
 
     let broken = |error: hyper::Error| broken(&host, &error);
     let (mut sender, connection) = http1::Builder::new()
@@ -410,7 +411,39 @@ pub(crate) async fn exchange(
     })
 }
 
-trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+/// A connection, secure or not.
+pub(crate) struct Opened {
+    pub(crate) stream: Box<dyn Stream>,
+    /// When the server's certificate ends.
+    pub(crate) cert_expires_at: Option<i64>,
+}
+
+/// Connects to `host`, if `policy` allows its address, and makes the connection secure if it is to be `secure`, to speak
+/// one of those protocols. `limit` bounds the connecting alone: the caller bounds the whole.
+pub(crate) async fn open(
+    policy: &Policy,
+    secure: Option<(&Tls, Vec<Vec<u8>>)>,
+    host: &Host,
+    port: u16,
+    limit: Duration,
+) -> Result<Opened, Failure> {
+    let tcp = policy.connect(host, port, limit).await?;
+    let Some((tls, protocols)) = secure else {
+        return Ok(Opened {
+            stream: Box::new(tcp),
+            cert_expires_at: None,
+        });
+    };
+    let stream = tls.connect(host, tcp, protocols).await?;
+    let chain = stream.get_ref().1.peer_certificates();
+    let cert_expires_at = chain.and_then(|chain| certificate::expires_at(chain.first()?));
+    Ok(Opened {
+        stream: Box::new(stream),
+        cert_expires_at,
+    })
+}
+
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
