@@ -43,7 +43,7 @@ pub enum IncidentEvent {
 }
 
 /// Opens or closes the incident of `monitor` after `result`, the `failures_in_row`th failure in a row or none, and
-/// writes the alerts to send. `Store::record` calls it within its transaction, and not for a result of a maintenance.
+/// writes the alerts to send. `Store::record` calls it within its transaction, and not for a failure of a maintenance.
 ///
 /// The database alone says whether an incident is open, so a restart changes nothing. One opened by hand is left as it
 /// is: the checks neither close it nor take it for theirs.
@@ -80,6 +80,26 @@ pub async fn monitor_paused(write: &mut SqliteConnection, monitor_id: i64, at: i
         .bind(monitor_id)
         .execute(write)
         .await?;
+    Ok(())
+}
+
+/// Shows the incident the checks have open of a monitor that is now on the public page, as `after` says and `before` did
+/// not, which shows it as down. Its title gets the name for that page, unless an administrator wrote another. What
+/// saves a monitor calls it within its transaction.
+pub async fn monitor_published(
+    write: &mut SqliteConnection,
+    before: &Monitor,
+    after: &Monitor,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE incident SET public = 1, title = CASE title WHEN ? THEN ? ELSE title END
+         WHERE monitor_id = ? AND closed_at IS NULL AND NOT by_hand",
+    )
+    .bind(title(before))
+    .bind(title(after))
+    .bind(after.id)
+    .execute(write)
+    .await?;
     Ok(())
 }
 

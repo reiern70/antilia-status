@@ -100,12 +100,8 @@ pub async fn receive(store: &Store, bell: &Bell, key: &str) -> Result<bool, sqlx
         };
         match store.record(&monitor, &result).await? {
             Recorded::Stale => continue,
-            Recorded::Kept(event) => {
-                bell.result_of(monitor.id);
-                if event.is_some() {
-                    bell.changed();
-                    bell.alerts_waiting();
-                }
+            recorded @ Recorded::Kept(_) => {
+                bell.recorded(monitor.id, recorded);
                 return Ok(true);
             }
         }
@@ -113,8 +109,7 @@ pub async fn receive(store: &Store, bell: &Bell, key: &str) -> Result<bool, sqlx
     Ok(true)
 }
 
-/// For the scheduler, when `monitor`, a job that reports, is due: the failure to record if its report is late. It sets
-/// when the monitor is due next. One just added, changed or resumed, whose `next_check_at` is 0, is not late: its job has
+/// For the scheduler, when `monitor`, a job that reports, is due: the failure to record if its report is late. One just added, changed or resumed, whose `next_check_at` is 0, is not late: its job has
 /// a whole interval from now.
 pub async fn late(store: &Store, monitor: &Monitor) -> Result<Option<CheckResult>, sqlx::Error> {
     let late = store.report_late(monitor).await?;

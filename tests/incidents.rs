@@ -4,9 +4,12 @@ mod common;
 
 use antilia_status::checks::CheckResult;
 use antilia_status::incidents::{Incident, IncidentEvent, follow, monitor_paused};
+use antilia_status::maintenance::{Maintenance, Repeats};
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::store::{Recorded, Store};
 use common::{monitor, store};
+
+const MINUTE: i64 = 60_000;
 
 /// Adds a monitor whose incident opens at the third failure.
 async fn shop(store: &Store) -> Monitor {
@@ -224,4 +227,68 @@ async fn recorded_results_open_and_close_it_over_a_restart() {
     let all = incidents(&store).await;
     assert_eq!(all.len(), 1);
     assert_eq!((all[0].opened_at, all[0].closed_at), (300, Some(500)));
+}
+
+#[tokio::test]
+async fn an_answer_during_maintenance_closes_it_and_a_failure_opens_none() {
+    let (store, _folder) = store().await;
+    let shop = shop(&store).await;
+    let at = 1_800_000_000_000;
+    for minute in 0..3 {
+        let failure = CheckResult::down(at + minute * MINUTE, "refused");
+        store.record(&shop, &failure).await.unwrap();
+    }
+    let disks = Maintenance {
+        id: 0,
+        title: "New disks".into(),
+        starts_at: at + 5 * MINUTE,
+        ends_at: at + 60 * MINUTE,
+        repeats: Repeats::Never,
+        zone: "UTC".into(),
+    };
+    store.save_maintenance(&disks, &[shop.id]).await.unwrap();
+
+    let answer = CheckResult::up(at + 10 * MINUTE, 20);
+    let kept = store.record(&shop, &answer).await.unwrap();
+    assert_eq!(kept, Recorded::Kept(Some(IncidentEvent::Closed)));
+    assert_eq!(incidents(&store).await[0].closed_at, Some(answer.checked_at));
+
+    for minute in 11..15 {
+        let failure = CheckResult::down(at + minute * MINUTE, "refused");
+        let kept = store.record(&shop, &failure).await.unwrap();
+        assert_eq!(kept, Recorded::Kept(None));
+    }
+}
+
+#[tokio::test]
+async fn one_of_a_monitor_made_public_is_shown_by_its_public_name() {
+    let (store, _folder) = store().await;
+    let mut shop = shop(&store).await;
+    shop.public = false;
+    shop.public_name = String::new();
+    assert!(store.save_monitor(&shop).await.unwrap());
+    let mut shop = store.monitor(shop.id).await.unwrap().unwrap();
+    down(&store, &shop, 300, 3).await;
+    open_by_hand(&store, &shop).await;
+
+    shop.public = true;
+    shop.public_name = "The shop".into();
+    assert!(store.save_monitor(&shop).await.unwrap());
+    let all = incidents(&store).await;
+    assert_eq!((all[0].title.as_str(), all[0].public), ("The shop is down", true));
+    assert_eq!((all[1].title.as_str(), all[1].public), ("By hand", false));
+}
+
+/// Deleting a monitor deletes its incidents, and each of them its alerts: without an index each reads them all.
+#[tokio::test]
+async fn what_is_of_a_monitor_or_an_incident_is_found_by_an_index() {
+    let (store, _folder) = store().await;
+    for (sql, index) in [
+        ("SELECT 1 FROM incident WHERE monitor_id = 1", "incident_of_monitor"),
+        ("SELECT 1 FROM delivery WHERE incident_id = 1", "delivery_of_incident"),
+    ] {
+        let explain = sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}"));
+        let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(explain).fetch_all(store.pool()).await.unwrap();
+        assert!(plan[0].3.contains(index), "{plan:?}");
+    }
 }

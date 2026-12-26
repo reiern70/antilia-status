@@ -6,8 +6,8 @@
 use sqlx::{Sqlite, Transaction};
 
 use crate::figures::Summary;
-use crate::maintenance;
-use crate::store::Store;
+use crate::state::State;
+use crate::store::{Store, states};
 
 /// The most incidents of each list, and the most notes of an incident, the newest.
 const INCIDENTS: i64 = 50;
@@ -25,6 +25,18 @@ pub enum PublicState {
     Paused,
     /// It was never checked.
     New,
+}
+
+impl From<State> for PublicState {
+    fn from(state: State) -> Self {
+        match state {
+            State::Up | State::Failing => Self::Up,
+            State::Down => Self::Down,
+            State::Maintenance => Self::Maintenance,
+            State::Paused => Self::Paused,
+            State::Unchecked => Self::New,
+        }
+    }
 }
 
 /// A monitor of the public page.
@@ -76,9 +88,6 @@ struct MonitorRow {
     id: i64,
     name: String,
     public_group: String,
-    paused: bool,
-    checked: bool,
-    down: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -140,37 +149,24 @@ async fn monitors(
     since: i64,
 ) -> Result<Vec<PublicMonitor>, sqlx::Error> {
     let rows: Vec<MonitorRow> = sqlx::query_as(
-        "SELECT m.id, CASE WHEN m.public_name <> '' THEN m.public_name ELSE m.name END AS name, m.public_group, m.paused,
-             s.checked_at IS NOT NULL AS checked,
-             EXISTS (SELECT 1 FROM incident i WHERE i.monitor_id = m.id AND i.closed_at IS NULL AND NOT i.by_hand)
-                 AS down
-         FROM monitor m LEFT JOIN monitor_state s ON s.monitor_id = m.id
+        "SELECT m.id, CASE WHEN m.public_name <> '' THEN m.public_name ELSE m.name END AS name, m.public_group
+         FROM monitor m
          WHERE m.public
          ORDER BY m.public_group = '', m.public_group COLLATE NOCASE, m.public_group, name COLLATE NOCASE, m.id",
     )
     .fetch_all(&mut **read)
     .await?;
-    let mut monitors = Vec::with_capacity(rows.len());
-    for row in rows {
-        let state = if row.paused {
-            PublicState::Paused
-        } else if maintenance::is_on(&mut *read, row.id, now).await? {
-            PublicState::Maintenance
-        } else if row.down {
-            PublicState::Down
-        } else if row.checked {
-            PublicState::Up
-        } else {
-            PublicState::New
-        };
-        monitors.push(PublicMonitor {
+    let states = states::states(&mut *read, None, now).await?;
+    let mut monitors: Vec<PublicMonitor> = rows
+        .into_iter()
+        .map(|row| PublicMonitor {
             id: row.id,
             name: row.name,
             group: row.public_group,
-            state,
+            state: states.get(&row.id).copied().unwrap_or_default().into(),
             days: Vec::new(),
-        });
-    }
+        })
+        .collect();
 
     let days: Vec<DayRow> = sqlx::query_as(
         "SELECT d.monitor_id, d.start_at, d.checks, d.failures, d.maintenance, d.timed, d.millis_sum, d.millis_p95

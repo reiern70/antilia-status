@@ -14,14 +14,11 @@ use sqlx::{FromRow, SqliteConnection};
 
 use crate::chart::Point;
 use crate::checks::CheckResult;
-use crate::figures::Summary;
+use crate::figures::{DAY, HOUR, Summary, p95};
 use crate::incidents::{self, IncidentEvent};
 use crate::monitor::Monitor;
 use crate::store::Store;
 use crate::{maintenance, now};
-
-const HOUR: i64 = 60 * 60 * 1000;
-const DAY: i64 = 24 * HOUR;
 
 /// The longest reason kept, in characters: part of it may come from the service.
 const LONGEST_REASON: usize = 500;
@@ -120,12 +117,30 @@ struct Of<T> {
 
 impl Store {
     /// Keeps what a check of `monitor` found, in one transaction: the result, the summaries of its hour and day, and
-    /// the monitor's state, unless the monitor's revision is another by now. It asks `maintenance::is_on`, and outside
-    /// one has `incidents::follow` open or close the incident, which writes the alerts.
+    /// the monitor's state, unless the monitor's revision is another by now. `incidents::follow` opens or closes the
+    /// incident, which writes the alerts.
     ///
-    /// A failure during maintenance leaves the count of failures in a row as it was. `next_check_at` and `reported_at`
-    /// of the state are for the scheduler and the reports to write.
+    /// A failure during maintenance, which `maintenance::end_of` tells, opens no incident and leaves the count of
+    /// failures in a row as it was. A good result closes one then too.
+    ///
+    /// `next_check_at` and `reported_at` of the state stay as they are: see [`record_and_plan`](Self::record_and_plan).
     pub async fn record(&self, monitor: &Monitor, result: &CheckResult) -> Result<Recorded, sqlx::Error> {
+        self.keep(monitor, result, None).await
+    }
+
+    /// As [`record`](Self::record), and in the same transaction plans the next check of `monitor` at `next`. After a
+    /// failure during maintenance it comes no later than the end of that maintenance: else a monitor that is looked at
+    /// once a day, always during a daily maintenance, would never open an incident.
+    pub async fn record_and_plan(
+        &self,
+        monitor: &Monitor,
+        result: &CheckResult,
+        next: i64,
+    ) -> Result<Recorded, sqlx::Error> {
+        self.keep(monitor, result, Some(next)).await
+    }
+
+    async fn keep(&self, monitor: &Monitor, result: &CheckResult, next: Option<i64>) -> Result<Recorded, sqlx::Error> {
         let mut result = result.clone();
         if let Some(reason) = &mut result.reason
             && let Some((end, _)) = reason.char_indices().nth(LONGEST_REASON)
@@ -135,22 +150,30 @@ impl Store {
         let result = &result;
 
         let mut write = self.write().await?;
-        // A time later than now is of a clock that was wrong since: it does not make this result an old one.
+        // A time later than now is of a clock that was wrong since: it does not make this result an old one. A job that
+        // reported since it was found late is not late, though its report is still to be recorded.
         let failures_before: Option<u32> = sqlx::query_scalar(
             "SELECT failures_in_row FROM monitor JOIN monitor_state ON monitor_id = id
-             WHERE id = ? AND revision = ? AND NOT paused
-                 AND (checked_at IS NULL OR checked_at <= ? OR checked_at > ?)",
+             WHERE id = ?1 AND revision = ?2 AND NOT paused
+                 AND (checked_at IS NULL OR checked_at <= ?3 OR checked_at > ?4)
+                 AND (?5 OR reported_at IS NULL OR reported_at < ?3 OR reported_at > ?4)",
         )
         .bind(monitor.id)
         .bind(monitor.revision)
         .bind(result.checked_at)
         .bind(now())
+        .bind(result.up)
         .fetch_optional(&mut *write)
         .await?;
         let Some(failures_before) = failures_before else {
             return Ok(Recorded::Stale);
         };
-        let in_maintenance = maintenance::is_on(&mut write, monitor.id, result.checked_at).await?;
+        let maintenance_ends = maintenance::end_of(&mut write, monitor.id, result.checked_at).await?;
+        let in_maintenance = maintenance_ends.is_some();
+        let next = match maintenance_ends {
+            Some(end) if !result.up => next.map(|next| next.min(end)),
+            _ => next,
+        };
         let failures_in_row = match (result.up, in_maintenance) {
             (true, _) => 0,
             (false, true) => failures_before,
@@ -174,8 +197,8 @@ impl Store {
         // A check that saw no certificate, as of a site that is down, leaves the last one seen.
         sqlx::query(
             "UPDATE monitor_state SET failures_in_row = ?1, checked_at = ?2, up = ?3, millis = ?4, reason = ?5,
-                 cert_expires_at = coalesce(?6, cert_expires_at)
-             WHERE monitor_id = ?7",
+                 cert_expires_at = coalesce(?6, cert_expires_at), next_check_at = coalesce(?7, next_check_at)
+             WHERE monitor_id = ?8",
         )
         .bind(failures_in_row)
         .bind(result.checked_at)
@@ -183,11 +206,12 @@ impl Store {
         .bind(result.millis)
         .bind(&result.reason)
         .bind(result.cert_expires_at)
+        .bind(next)
         .bind(monitor.id)
         .execute(&mut *write)
         .await?;
 
-        let event = if in_maintenance {
+        let event = if in_maintenance && !result.up {
             None
         } else {
             incidents::follow(&mut write, monitor, result, failures_in_row).await?
@@ -331,10 +355,9 @@ const RESULTS: &str = "SELECT checked_at, up, millis, status, reason, maintenanc
 const POINTS: &str = "SELECT checked_at, up, millis FROM check_result
      WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ? ORDER BY checked_at";
 
-/// The response times a percentile is of, the shortest first.
+/// The response times a percentile is of.
 const TIMES: &str = "SELECT millis FROM check_result
-     WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ? AND up AND millis IS NOT NULL AND NOT maintenance
-     ORDER BY millis";
+     WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ? AND up AND millis IS NOT NULL AND NOT maintenance";
 
 const REMOVE_RESULTS: &str = "DELETE FROM check_result WHERE id IN
      (SELECT id FROM check_result WHERE checked_at < ? ORDER BY checked_at LIMIT ?)";
@@ -416,13 +439,13 @@ async fn add(
 
 /// Calculates the 95th percentile of a summary from its results, if they are all still there.
 async fn find_p95(write: &mut SqliteConnection, monitor: i64, span: Span, start: i64) -> Result<(), sqlx::Error> {
-    let times: Vec<i64> = sqlx::query_scalar(TIMES)
+    let mut times: Vec<u32> = sqlx::query_scalar(TIMES)
         .bind(monitor)
         .bind(start)
         .bind(start + span.millis())
         .fetch_all(&mut *write)
         .await?;
-    let Some(p95) = p95(&times) else {
+    let Some(p95) = p95(&mut times) else {
         return Ok(());
     };
     sqlx::query("UPDATE summary SET millis_p95 = ? WHERE monitor_id = ? AND span = ? AND start_at = ? AND timed = ?")
@@ -436,23 +459,9 @@ async fn find_p95(write: &mut SqliteConnection, monitor: i64, span: Span, start:
     Ok(())
 }
 
-/// The smallest of `sorted` that at least 95 of 100 do not exceed.
-fn p95(sorted: &[i64]) -> Option<i64> {
-    sorted.get((sorted.len() * 95).div_ceil(100).checked_sub(1)?).copied()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_95th_percentile_is_one_of_the_times() {
-        assert_eq!(p95(&[]), None);
-        assert_eq!(p95(&[7]), Some(7));
-        assert_eq!(p95(&(1..=20).collect::<Vec<_>>()), Some(19));
-        assert_eq!(p95(&(1..=100).collect::<Vec<_>>()), Some(95));
-        assert_eq!(p95(&(1..=101).collect::<Vec<_>>()), Some(96));
-    }
 
     #[test]
     fn an_hour_and_a_day_start_in_utc() {

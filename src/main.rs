@@ -156,6 +156,7 @@ async fn serve(
         settings.origin(),
     ));
     tasks.spawn(scheduler::check_monitors(store.clone(), checker, bell.clone()));
+    tasks.spawn(scheduler::follow_maintenance(store.clone(), bell.clone()));
     tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
     let cleanup = sessions.spawn_cleanup(Duration::from_secs(60));
