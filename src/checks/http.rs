@@ -28,7 +28,7 @@ use tokio_rustls::client::TlsStream;
 use url::{Host, Position, Url};
 
 use crate::checks::reach::Policy;
-use crate::checks::{CheckResult, certificate};
+use crate::checks::{CheckResult, certificate, tls_provider};
 use crate::monitor::{Monitor, Statuses, web_address};
 
 /// The most bytes of an answer that are searched for the monitor's text.
@@ -172,7 +172,9 @@ impl Default for Tls {
 impl Tls {
     /// Trusts the certificates `roots` signed.
     pub fn with_roots(roots: RootCertStore) -> Self {
-        let mut config = ClientConfig::builder()
+        let mut config = ClientConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring has the default versions of TLS")
             .with_root_certificates(roots)
             .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
@@ -654,7 +656,9 @@ mod tests {
         let mut roots = RootCertStore::empty();
         roots.add(certificate.clone()).unwrap();
 
-        let config = ServerConfig::builder()
+        let config = ServerConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![certificate], PrivatePkcs8KeyDer::from(key.serialize_der()).into())
             .unwrap();
