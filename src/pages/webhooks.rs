@@ -82,10 +82,10 @@ impl DataPage for WebhooksPage {
                             }),
                         state: Label::new(move |page: &Shown| if row(page, id).enabled { "On" } else { "Off" }),
                         address: Label::new(move |page: &Shown| row(page, id).address),
-                        test: Link::new_async(move |_: &mut Shown, cx: &mut EventContext<'_'>| {
+                        test: Link::new_async(move |_: &mut Shown, cx: &mut EventContext<'_>| {
                             Box::pin(answered(cx, id, Asked::Test))
                         }),
-                        turn: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_'>| {
+                        turn: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
                             let enabled = !row(page, id).enabled;
                             Box::pin(answered(cx, id, Asked::Turn(enabled)))
                         })
@@ -96,17 +96,17 @@ impl DataPage for WebhooksPage {
                                 },
                             ),
                         }),
-                        delete: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_'>| {
+                        delete: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
                             page.deleting = Some(id);
                             cx.add(&LIST);
                         })
                         .visible_when(move |page: &Shown| page.deleting != Some(id)),
                         confirm: Container::new(list::rows::Confirm {
-                            yes: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_'>| {
+                            yes: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
                                 page.deleting = None;
                                 Box::pin(answered(cx, id, Asked::Delete))
                             }),
-                            no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_'>| {
+                            no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
                                 page.deleting = None;
                                 cx.add(&LIST);
                             }),
