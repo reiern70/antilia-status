@@ -8,6 +8,7 @@ mod incidents;
 mod maintenance;
 mod monitors;
 pub mod public;
+mod reports;
 mod results;
 mod users;
 
