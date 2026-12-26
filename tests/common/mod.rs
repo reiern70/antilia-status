@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "each test uses its part")]
 
 use antilia_status::bell::Bell;
+use antilia_status::checks::Checker;
 use antilia_status::login::Visit;
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::store::Store;
@@ -28,7 +29,7 @@ impl Site {
     pub async fn new() -> Self {
         let (store, folder) = store().await;
         let bell = Bell::default();
-        let app = antilia_status::app(store.clone(), bell.clone())
+        let app = antilia_status::app(store.clone(), bell.clone(), Checker::default())
             .mode(Mode::Development)
             .build();
         // A hash that takes no time, unlike those the program makes.

@@ -48,12 +48,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let bell = Bell::default();
     let checker = Checker::default();
-    let app = antilia_status::app(store.clone(), bell.clone())
+    let app = antilia_status::app(store.clone(), bell.clone(), checker.clone())
         .mode(Mode::Development)
         .build();
     let listener = tokio::net::TcpListener::bind(address).await?;
     let mut tasks = JoinSet::new();
-    tasks.spawn(queue::send_alerts(store.clone(), checker.policy.clone(), bell.clone()));
+    tasks.spawn(queue::send_alerts(store.clone(), checker.clone(), bell.clone()));
     tasks.spawn(scheduler::check_monitors(store, checker, bell.clone()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
 

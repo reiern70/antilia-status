@@ -5,6 +5,7 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 
 use antilia_status::bell::Bell;
+use antilia_status::checks::Checker;
 use antilia_status::login::{self, Visit};
 use antilia_status::pages::account::AccountPage;
 use antilia_status::pages::dashboard::DashboardPage;
@@ -53,7 +54,7 @@ async fn change(tester: &mut Tester, current: &str, new: &str, repeat: &str) {
 }
 
 fn browser(store: &Store) -> Tester {
-    let app = antilia_status::app(store.clone(), Bell::default())
+    let app = antilia_status::app(store.clone(), Bell::default(), Checker::default())
         .mode(Mode::Development)
         .build();
     Tester::new(app)

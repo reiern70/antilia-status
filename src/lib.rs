@@ -23,6 +23,7 @@ use bails::form::FormTextsExt;
 use bails::{App, AppBuilder, Texts};
 
 use crate::bell::Bell;
+use crate::checks::Checker;
 use crate::login::{Login, Rule, Visit};
 use crate::store::Store;
 
@@ -31,8 +32,9 @@ pub fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The application over `store`, whose pages ring `bell` when they change something. The caller sets its mode.
-pub fn app(store: Store, bell: Bell) -> AppBuilder {
+/// The application over `store`, whose pages ring `bell` when they change something, and try a monitor or a webhook with
+/// `checker` and its policy. The caller sets its mode.
+pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
     let texts = Texts::builder()
         .form_texts(&["en"])
         .default_language("en")
@@ -56,5 +58,6 @@ pub fn app(store: Store, bell: Bell) -> AppBuilder {
         .session::<Visit>()
         .access_rule(Rule)
         .sign_in_page::<pages::sign_in::SignInPage>(())
+        .extension(checker)
         .texts(texts)
 }
