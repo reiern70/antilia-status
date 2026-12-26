@@ -175,7 +175,6 @@ impl DataPage for MonitorFormPage {
                     _ => format!("Change a monitor: {kind}"),
                 }
             }),
-            saved: FeedbackPanel::next_page(),
             kinds: Container::new(monitor_form_view::Kinds {
                 kind: ListView::new(
                     |page: &Shown| page.data().kinds.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
@@ -510,15 +509,13 @@ async fn store_monitor(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()
         }
         let id = store.add_monitor(&added).await.map_err(database)?;
         ring(cx);
-        let added = format!("{} was added.", monitor.name);
+        cx.notify(Level::Success, format!("{} was added.", monitor.name));
         return if is_reported {
-            cx.message_on_next_page(Level::Success, added);
             cx.redirect::<MonitorFormPage>(MonitorFormParams {
                 id: Some(id),
                 kind: None,
             })
         } else {
-            cx.notify(Level::Success, added);
             cx.redirect::<MonitorsPage>(())
         };
     }

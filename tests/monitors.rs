@@ -205,7 +205,7 @@ async fn a_job_is_given_an_address_to_call_and_another_one_when_asked() {
     let first = site.store.monitor(1).await.unwrap().unwrap().report_key.unwrap();
     tester
         .assert_page::<MonitorFormPage>()
-        .assert_feedback("saved", &["Backup was added."])
+        .assert_contains("Backup was added.")
         .assert_contains(&first);
 
     tester.click("call:renew").await;
