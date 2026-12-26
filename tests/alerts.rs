@@ -393,3 +393,60 @@ async fn the_password_is_kept_and_never_shown_again() {
     let kept = site.store.mail_server().await.unwrap().unwrap();
     assert_eq!(kept.host, "mail.example.com");
 }
+
+#[tokio::test]
+async fn that_it_closed_is_for_those_told_that_it_opened() {
+    let (store, _folder) = store().await;
+    add_email(&store, "ana@example.com").await;
+    let incident = incident(&store).await;
+    alert(&store, incident, Opened).await;
+    // Added while it is open.
+    add_email(&store, "bruno@example.com").await;
+    alert(&store, incident, Closed).await;
+    let events: Vec<_> = store.last_deliveries(20).await.unwrap();
+    assert_eq!(events.len(), 2);
+    let told: i64 = sqlx::query_scalar("SELECT count(DISTINCT channel_id) FROM delivery")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(told, 1);
+}
+
+#[tokio::test]
+async fn an_alert_planned_with_a_clock_that_was_set_back_is_sent() {
+    let (store, _folder) = store().await;
+    let (mailbox, server) = Mailbox::open().await;
+    store.set_mail_server(&server).await.unwrap();
+    add_email(&store, "ana@example.com").await;
+    let incident = incident(&store).await;
+    alert(&store, incident, Opened).await;
+    sqlx::query("UPDATE delivery SET next_attempt_at = ?")
+        .bind(antilia_status::now() + 24 * 60 * 60_000)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let _loop = send_alerts(&store, &Bell::default());
+    deliveries_when(&store, |all| all[0].sent_at.is_some()).await;
+    assert_eq!(mailbox.subjects(), ["Down: Shop"]);
+}
+
+#[tokio::test]
+async fn an_open_page_shows_what_became_of_an_alert() {
+    let mut site = Site::new().await;
+    add_email(&site.store, "ana@example.com").await;
+    let incident = incident(&site.store).await;
+    alert(&site.store, incident, Opened).await;
+    site.tester.get("/admin/alerts").await;
+    site.tester.assert_contains("Waiting");
+    site.tester.connect().await;
+
+    let _loop = send_alerts(&site.store, &site.bell);
+    tokio::spawn(antilia_status::scheduler::tell_pages(
+        site.tester.app().pusher(),
+        site.bell.clone(),
+    ));
+    site.tester.receive().await;
+    site.tester
+        .assert_updated("last")
+        .assert_contains("There is no mail server yet.");
+}

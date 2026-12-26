@@ -71,11 +71,13 @@ pub async fn follow(
 }
 
 /// Ends what the checks of the monitor `monitor_id` began, since it is paused at `at`: its incident closes without an
-/// alert, as nobody knows whether the service answers, and its failures are counted from none when it goes on. What
-/// pauses a monitor calls it within its transaction. A monitor whose settings change otherwise keeps its incident, until
-/// a check goes well.
+/// alert, as nobody knows whether the service answers, and its failures are counted from none when it goes on. That it
+/// opened is told to nobody who was not told yet, as nothing would follow. What pauses a monitor calls it within its
+/// transaction. A monitor whose settings change otherwise keeps its incident, until a check goes well.
 pub async fn monitor_paused(write: &mut SqliteConnection, monitor_id: i64, at: i64) -> Result<(), sqlx::Error> {
-    close(write, monitor_id, at).await?;
+    if let Some(incident) = close(write, monitor_id, at).await? {
+        queue::give_up(write, incident, "The monitor was paused.").await?;
+    }
     sqlx::query("UPDATE monitor_state SET failures_in_row = 0 WHERE monitor_id = ?")
         .bind(monitor_id)
         .execute(write)

@@ -157,14 +157,7 @@ impl Store {
         if closed == 0 {
             return Ok(ClosedByHand::No);
         }
-        let alerted: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM delivery WHERE incident_id = ? AND event = 'opened')")
-                .bind(id)
-                .fetch_one(&mut *write)
-                .await?;
-        if alerted {
-            queue::add(&mut write, id, IncidentEvent::Closed).await?;
-        }
+        let alerted = queue::add(&mut write, id, IncidentEvent::Closed).await? > 0;
         write.commit().await?;
         Ok(ClosedByHand::Yes { alerted })
     }

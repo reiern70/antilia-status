@@ -2,6 +2,7 @@
 
 mod common;
 
+use antilia_status::alerts::ChannelKind;
 use antilia_status::checks::CheckResult;
 use antilia_status::incidents::{Incident, IncidentEvent, follow, monitor_paused};
 use antilia_status::maintenance::{Maintenance, Repeats};
@@ -258,6 +259,22 @@ async fn an_answer_during_maintenance_closes_it_and_a_failure_opens_none() {
         let kept = store.record(&shop, &failure).await.unwrap();
         assert_eq!(kept, Recorded::Kept(None));
     }
+}
+
+#[tokio::test]
+async fn a_pause_gives_up_the_alerts_that_wait() {
+    let (store, _folder) = store().await;
+    store
+        .add_channel(ChannelKind::Email, "Ana", "ana@example.com", None)
+        .await
+        .unwrap();
+    let shop = shop(&store).await;
+    down(&store, &shop, 300, 3).await;
+    assert_eq!(store.first_deliveries().await.unwrap().len(), 1);
+    assert!(store.pause_monitor(shop.id, true).await.unwrap());
+    assert!(store.first_deliveries().await.unwrap().is_empty());
+    let alert = &store.last_deliveries(1).await.unwrap()[0];
+    assert_eq!(alert.last_error.as_deref(), Some("The monitor was paused."));
 }
 
 #[tokio::test]
