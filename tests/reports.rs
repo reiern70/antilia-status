@@ -2,9 +2,11 @@
 
 mod common;
 
+use antilia_status::bell::Bell;
 use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::now;
 use antilia_status::reports::{self, ReportAddress};
-use antilia_status::{now, store::Store};
+use antilia_status::store::{Recorded, Store};
 use common::{Site, monitor, store};
 use http::{Method, StatusCode};
 
@@ -154,4 +156,32 @@ async fn repeated_reports_are_one_unless_the_job_was_down() {
     assert_eq!(store.job_reported(&job).await.unwrap(), None);
     set(&store, job.id, "UPDATE monitor_state SET up = 0 WHERE monitor_id = ?").await;
     assert!(store.job_reported(&job).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_late_job_is_down_until_it_reports() {
+    let (store, _folder) = store().await;
+    let (job, key) = job(&store).await;
+    set(
+        &store,
+        job.id,
+        "UPDATE monitor_state SET next_check_at = 1 WHERE monitor_id = ?",
+    )
+    .await;
+    let failed = reports::late(&store, &job).await.unwrap().unwrap();
+    assert!(matches!(store.record(&job, &failed).await.unwrap(), Recorded::Kept(_)));
+    assert_eq!(result(&store, job.id).await, (Some(false), 1, failed.reason));
+
+    assert!(reports::receive(&store, &Bell::default(), &key).await.unwrap());
+    assert_eq!(result(&store, job.id).await, (Some(true), 0, None));
+    assert_eq!(reports::late(&store, &job).await.unwrap(), None);
+}
+
+/// The last result of the monitor: whether it was up, its failures in a row, and its reason.
+async fn result(store: &Store, id: i64) -> (Option<bool>, u32, Option<String>) {
+    sqlx::query_as("SELECT up, failures_in_row, reason FROM monitor_state WHERE monitor_id = ?")
+        .bind(id)
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
 }
