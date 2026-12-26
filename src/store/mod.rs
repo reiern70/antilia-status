@@ -10,6 +10,8 @@ mod monitors;
 mod results;
 mod users;
 
+pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
+
 use std::path::Path;
 use std::time::Duration;
 
