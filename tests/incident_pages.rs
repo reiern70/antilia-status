@@ -464,7 +464,7 @@ async fn one_of_a_monitor_that_is_not_public_says_it_is_not_shown() {
         "incident:facts:public",
         "Not shown while its monitor is not shown there",
     );
-    site.tester.start::<IncidentsPage>(LIST).await;
+    site.tester.start::<IncidentsPage>(()).await;
     site.tester
         .assert_text(&format!("list:rows:{id}:about"), "Shop · opened by hand · not public");
 }
