@@ -27,9 +27,8 @@ program as it starts, with its name.
 - `ANTILIA_ALLOWED_NETWORKS` opens your network to whoever administers the monitors. The addresses of the link itself,
   `169.254.x.x`, and those where clouds tell their machines secrets are opened only one by one, by exactly that address,
   never by a network that holds them, not even `0.0.0.0/0`.
-- A program in the folder that `ANTILIA_PLUGINS` names is run by the server, with the server's rights, and
-  `ANTILIA_ALLOWED_NETWORKS` does not hold it. Install only what you would run yourself, and see
-  [below](#plugins-that-are-programs).
+- A program in the folder that `ANTILIA_PLUGINS` names is run by the server, and `ANTILIA_ALLOWED_NETWORKS` does not hold
+  it. Install only what you would run yourself, and see [below](#plugins-that-are-programs).
 - Give a file that holds the secret the mode 600.
 
 ## The first administrator
@@ -183,7 +182,9 @@ Docker gives the others from, so that the program knows it.
 - Have the folder and what is in it belong to root, writable by nobody else, so that not even the server may change what
   it runs. It refuses a file, or a folder on the way to it, that others than its owner may write, or that belongs to
   somebody else than root and its own user.
-- Keep the folder apart from the data folder.
+- Keep the data folder, and the file that `ANTILIA_CONFIG` names, out of the folder of the plugins, `/usr` and the other
+  places a program may read: only so does Linux [keep the programs from them](plugins.md#what-it-is-kept-from). The log
+  warns when it is not so, and when the kernel cannot do it.
 - It looks into the folder as it starts: start it again after you add, change or remove one. The log tells which are there
   and which are refused.
 

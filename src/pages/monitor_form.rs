@@ -114,6 +114,9 @@ pub struct Editing {
     secrets: BTreeMap<String, String>,
     /// The address a saved job calls.
     call: Option<String>,
+    /// Whether the plugin was not there when the page was opened, so that `monitor` has none of its settings. The page
+    /// stays without it then: a program may describe itself meanwhile, and what is not here must not be saved as empty.
+    without_plugin: bool,
 }
 
 /// What each request looks up.
@@ -149,6 +152,7 @@ impl DataPage for MonitorFormPage {
                 monitor: Monitor::new(plugin.about()),
                 secrets: BTreeMap::new(),
                 call: None,
+                without_plugin: false,
             });
         };
         let mut monitor = store(cx.extension())?
@@ -157,7 +161,9 @@ impl DataPage for MonitorFormPage {
             .map_err(database)?
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "there is no such monitor"))?;
         // Without the plugin nobody knows which of them are secrets.
-        monitor.settings = match plugins.get(&monitor.kind) {
+        let plugin = plugins.get(&monitor.kind);
+        let without_plugin = plugin.is_none();
+        monitor.settings = match plugin {
             Some(plugin) => {
                 let declared = &plugin.about().settings;
                 let mut settings = monitor.settings.in_form(declared);
@@ -173,12 +179,20 @@ impl DataPage for MonitorFormPage {
             monitor,
             secrets: BTreeMap::new(),
             call: key.map(|key| cx.full_url(&reports::path(&key))),
+            without_plugin,
         })
     }
 
     async fn load(editing: &Editing, cx: &PageContext<'_>) -> Result<Known> {
         let plugins = plugins(cx.extension())?;
-        let plugin = plugins.get(&editing.monitor.kind).cloned();
+        let kind = &editing.monitor.kind;
+        let there = plugins.get(kind).cloned();
+        let missing = if there.is_some() {
+            format!("The plugin “{kind}” is there only now: open this page again to see its settings.")
+        } else {
+            format!("{} So this cannot be checked.", plugins.missing(kind))
+        };
+        let plugin = there.filter(|_| !editing.without_plugin);
         let declared = plugin.iter().flat_map(|plugin| &plugin.about().settings);
         let secrets: Vec<&Setting> = declared.filter(|setting| setting.is_secret()).collect();
         let kept = if secrets.is_empty() || editing.monitor.id == 0 {
@@ -195,7 +209,7 @@ impl DataPage for MonitorFormPage {
             .collect();
         Ok(Known {
             kept,
-            missing: plugins.missing(&editing.monitor.kind),
+            missing,
             plugin,
             kinds: plugins
                 .iter()
@@ -251,13 +265,8 @@ impl DataPage for MonitorFormPage {
                     .validator(Length::max(80))
                     .validator(|text: &String| one_line(text))
                     .label(|_: &Shown| "Name"),
-                gone: Label::new(|page: &Shown| {
-                    format!(
-                        "{} So this cannot be checked. Its settings stay as they are.",
-                        page.data().missing
-                    )
-                })
-                .visible_when(move |_: &Shown| !is_there),
+                gone: Label::new(|page: &Shown| format!("{} Its settings stay as they are.", page.data().missing))
+                    .visible_when(move |_: &Shown| !is_there),
                 settings: fields(page),
                 check: Container::new(monitor_form_view::form::Check {
                     interval: DropDownChoice::new(InState(lens!(Editing => monitor.interval_s)), |page: &Shown| {
@@ -624,6 +633,11 @@ async fn whole(page: &mut Shown, store: &Store) -> Result<std::result::Result<Mo
 /// Saves the monitor and leaves for the list; for a new one whose results come in, to the address where they do.
 async fn store_monitor(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()> {
     let store = store(cx.extension())?;
+    if page.data().plugin.is_none() && !page.without_plugin {
+        // It went while the page was open, and what was written into its fields with it.
+        cx.error(format!("Not saved: {} Open this page again.", page.data().missing));
+        return Ok(());
+    }
     if let Some(plugin) = page.data().plugin.clone() {
         page.monitor.address = plugin.address(&page.monitor.settings);
     }

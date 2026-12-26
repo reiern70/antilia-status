@@ -47,6 +47,9 @@ wasmi = { version = "2.0.6", default-features = false, features = ["auto-dispatc
 # Plugins in WebAssembly: src/plugins/wasm.rs.
 wasm = ["dep:wasmi"]
 
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+
 [dev-dependencies]
 bails-test = { git = "https://github.com/reiern70/bails", branch = "main" }
 # Chrome, for tests/browser.rs.
