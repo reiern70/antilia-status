@@ -15,6 +15,7 @@ pub mod login;
 pub mod maintenance;
 pub mod monitor;
 pub mod pages;
+pub mod plugins;
 pub mod reports;
 pub mod scheduler;
 pub mod state;
