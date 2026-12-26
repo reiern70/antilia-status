@@ -1,0 +1,11 @@
+# Connections are made in src/checks/reach.rs alone, which judges each address by the configuration. A plugin gets its
+# connections from `plugins::Net`.
+disallowed-methods = [
+    { path = "std::net::TcpStream::connect", reason = "use plugins::Net, which keeps to the allowed addresses" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "use plugins::Net, which keeps to the allowed addresses" },
+    { path = "std::net::UdpSocket::bind", reason = "use plugins::Net, which keeps to the allowed addresses" },
+    { path = "tokio::net::TcpStream::connect", reason = "use plugins::Net, which keeps to the allowed addresses" },
+    { path = "tokio::net::TcpSocket::connect", reason = "use plugins::Net, which keeps to the allowed addresses" },
+    { path = "tokio::net::UdpSocket::bind", reason = "use plugins::Net, which keeps to the allowed addresses" },
+    { path = "tokio::net::lookup_host", reason = "use plugins::Net, which keeps to the allowed addresses" },
+]

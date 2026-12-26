@@ -3,7 +3,7 @@
 mod common;
 
 use antilia_status::bell::{CHANGED, Changes};
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::pages::Id;
 use antilia_status::pages::incident::IncidentPage;
 use antilia_status::pages::incidents::{IncidentsPage, IncidentsParams, NOTE_MAX, PER_PAGE};
@@ -40,7 +40,7 @@ async fn an_incident_is_opened_by_hand() {
     let mut site = Site::new().await;
     let shop = Monitor {
         public: true,
-        ..monitor("Shop", Kind::Http, "https://shop.example")
+        ..monitor("Shop", "http", "https://shop.example")
     };
     let shop = site.store.add_monitor(&shop).await.unwrap();
 
@@ -133,7 +133,7 @@ async fn an_incident_by_hand_is_closed_by_hand() {
 #[tokio::test]
 async fn the_checks_alone_close_their_incident() {
     let mut site = Site::new().await;
-    let shop = monitor("Shop", Kind::Http, "https://shop.example");
+    let shop = monitor("Shop", "http", "https://shop.example");
     let shop = site.store.add_monitor(&shop).await.unwrap();
     let id = by_checks(&site.store, shop, "Shop is down", 1_000).await;
 
@@ -348,7 +348,7 @@ async fn the_open_pages_show_what_changed() {
 async fn the_incidents_of_a_monitor_are_newest_first() {
     let (store, _folder) = store().await;
     let shop = store
-        .add_monitor(&monitor("Shop", Kind::Http, "https://shop.example"))
+        .add_monitor(&monitor("Shop", "http", "https://shop.example"))
         .await
         .unwrap();
     store.open_incident(&by_hand("Of none"), 9_000).await.unwrap();
@@ -378,7 +378,7 @@ async fn the_incidents_of_a_monitor_are_newest_first() {
 #[tokio::test]
 async fn one_of_a_monitor_that_is_not_public_says_it_is_not_shown() {
     let mut site = Site::new().await;
-    let shop = monitor("Shop", Kind::Http, "https://shop.example");
+    let shop = monitor("Shop", "http", "https://shop.example");
     let shop = site.store.add_monitor(&shop).await.unwrap();
     let slow = NewIncident {
         monitor_id: Some(shop),

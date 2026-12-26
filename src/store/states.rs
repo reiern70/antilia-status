@@ -14,6 +14,7 @@ struct Row {
     paused: bool,
     up: Option<bool>,
     incident_open: bool,
+    cannot_check: bool,
 }
 
 impl Store {
@@ -33,7 +34,7 @@ pub(super) async fn states(
     now: i64,
 ) -> Result<BTreeMap<i64, State>, sqlx::Error> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT m.id, m.paused, s.up,
+        "SELECT m.id, m.paused, s.up, s.cannot_check IS NOT NULL AS cannot_check,
              EXISTS (SELECT 1 FROM incident i WHERE i.monitor_id = m.id AND i.closed_at IS NULL AND NOT i.by_hand)
                  AS incident_open
          FROM monitor m JOIN monitor_state s ON s.monitor_id = m.id
@@ -48,6 +49,7 @@ pub(super) async fn states(
             paused: row.paused,
             in_maintenance: maintained.contains(&row.id),
             incident_open: row.incident_open,
+            cannot_check: row.cannot_check,
             up: row.up,
         };
         (row.id, State::of(facts))

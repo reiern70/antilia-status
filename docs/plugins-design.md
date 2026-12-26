@@ -19,8 +19,9 @@ pub trait Plugin: Send + Sync + 'static {
     /// What no setting can tell alone, as that HEAD gets no text to look for.
     fn judge(&self, settings: &Settings) -> Result<(), Wrong> { Ok(()) }
 
-    /// Checks once. Never called for a plugin whose results come in.
-    fn check<'a>(&'a self, settings: &'a Settings, net: &'a Net) -> BoxFuture<'a, Outcome>;
+    /// Checks once, with the settings, the time limit and the connections of `asked`. Never called for a plugin whose
+    /// results come in.
+    fn check<'a>(&'a self, asked: Asked<'a>) -> BoxFuture<'a, Outcome>;
 }
 
 pub struct About {
@@ -140,7 +141,7 @@ A check that reaches its time limit is a failure, for a program too: the usual c
 ## Connections
 
 A compiled-in plugin gets a `Net`, which holds the policy and the trusted certificates, and has all that the present
-checks need: `connect`, `secure`, `request` and `resolve`. Nothing else in the program opens a connection. Rust cannot
+checks need: `connect`, `request` over HTTP and `resolve`. Nothing else in the program opens a connection. Rust cannot
 take the network away from code that is compiled in, so `clippy.toml` refuses `TcpStream::connect`, `UdpSocket`,
 `lookup_host` and their like outside `src/checks/reach.rs`: a mistake does not pass the continuous integration.
 

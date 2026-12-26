@@ -8,8 +8,6 @@ use std::io;
 use chrono::DateTime;
 use rustls::{AlertDescription, CertificateError, Error};
 
-use crate::figures::DAY;
-
 /// When the certificate `der` ends, in milliseconds since the Unix epoch; `None` when it cannot be read.
 pub fn expires_at(der: &[u8]) -> Option<i64> {
     let (_, certificate) = x509_parser::parse_x509_certificate(der).ok()?;
@@ -23,29 +21,6 @@ pub fn refused_expires_at(error: &io::Error) -> Option<i64> {
         Error::InvalidCertificate(CertificateError::ExpiredContext { not_after, .. }) => millis(not_after.as_secs()),
         _ => None,
     }
-}
-
-/// The whole days from `now` until a certificate ends at `expires_at`, both in milliseconds since the Unix epoch:
-/// `0` in its last day, less once it has ended.
-pub fn days_left(expires_at: i64, now: i64) -> i64 {
-    expires_at.saturating_sub(now).div_euclid(DAY)
-}
-
-/// What to warn of, in plain words, when a certificate that ends at `expires_at` has fewer than `cert_days` days left at
-/// `now`. One that has ended is always warned of; one whose end is not known never is.
-pub fn warning(expires_at: Option<i64>, cert_days: u32, now: i64) -> Option<String> {
-    let days = days_left(expires_at?, now);
-    if days < 0 {
-        return Some("The certificate has expired.".into());
-    }
-    if days >= i64::from(cert_days) {
-        return None;
-    }
-    Some(match days {
-        0 => "The certificate expires in less than a day.".into(),
-        1 => "The certificate expires in 1 day.".into(),
-        _ => format!("The certificate expires in {days} days."),
-    })
 }
 
 /// Why no secure connection could be made to `host`, in plain words.
@@ -280,35 +255,5 @@ mod tests {
             reason("example.com", &error),
             "No secure connection could be made to example.com."
         );
-    }
-
-    #[test]
-    fn counts_whole_days() {
-        assert_eq!(days_left(3 * DAY, 0), 3);
-        assert_eq!(days_left(3 * DAY - 1, 0), 2);
-        assert_eq!(days_left(DAY - 1, 0), 0);
-        assert_eq!(days_left(0, 0), 0);
-        assert_eq!(days_left(0, 1), -1);
-        assert_eq!(days_left(i64::MIN, i64::MAX), i64::MIN.div_euclid(DAY));
-    }
-
-    #[test]
-    fn warns_before_the_end() {
-        let warn = |left, cert_days| warning(Some(Y2020 + left), cert_days, Y2020);
-        assert_eq!(warning(None, 14, Y2020), None);
-        assert_eq!(warn(14 * DAY, 14), None);
-        assert_eq!(
-            warn(14 * DAY - 1, 14).as_deref(),
-            Some("The certificate expires in 13 days.")
-        );
-        assert_eq!(warn(DAY, 14).as_deref(), Some("The certificate expires in 1 day."));
-        assert_eq!(
-            warn(DAY - 1, 14).as_deref(),
-            Some("The certificate expires in less than a day.")
-        );
-        assert_eq!(warn(-1, 14).as_deref(), Some("The certificate has expired."));
-        // Warnings before the end are off.
-        assert_eq!(warn(DAY - 1, 0), None);
-        assert_eq!(warn(-1, 0).as_deref(), Some("The certificate has expired."));
     }
 }

@@ -2,7 +2,7 @@
 
 mod common;
 
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use common::{Site, monitor, store};
 use http::StatusCode;
 
@@ -34,7 +34,7 @@ async fn a_monitor_is_kept_as_it_was_given() {
     let given = Monitor {
         report_key: Some("key".into()),
         public: true,
-        ..monitor("Shop", Kind::Http, "https://shop.example")
+        ..monitor("Shop", "http", "https://shop.example")
     };
     let id = store.add_monitor(&given).await.unwrap();
     let kept = store.monitor(id).await.unwrap().unwrap();

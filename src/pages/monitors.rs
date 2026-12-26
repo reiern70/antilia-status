@@ -7,7 +7,6 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::bell::Bell;
-use crate::monitor::Kind;
 use crate::pages::monitor::MonitorPage;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams, span};
 use crate::pages::{Id, admin_layout, database, store};
@@ -77,7 +76,7 @@ impl DataPage for MonitorsPage {
                                 name: Label::new(move |page: &Shown| of(page, id, |row| row.monitor.name.clone())),
                             },
                         ),
-                        address: Label::new(move |page: &Shown| of(page, id, address)),
+                        address: Label::new(move |page: &Shown| of(page, id, |row| row.monitor.address.clone())),
                         state: Label::new(move |page: &Shown| of(page, id, |row| state(row).word().to_owned()))
                             .set_attribute("class", move |page: &Shown| {
                                 of(page, id, |row| state(row).class().to_owned())
@@ -112,14 +111,6 @@ fn paused(page: &Shown, id: i64) -> bool {
         .0
         .iter()
         .any(|row| row.monitor.id == id && row.monitor.paused)
-}
-
-/// The address, or what stands for it.
-fn address(row: &Listed) -> String {
-    match row.monitor.kind {
-        Kind::Report => "A job that reports".into(),
-        Kind::Http | Kind::Tcp | Kind::Dns => row.monitor.shown_address(),
-    }
 }
 
 fn state(row: &Listed) -> State {

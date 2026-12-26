@@ -103,6 +103,7 @@ fn a_connection_that_stays_open_does_not_keep_it() {
     let folder = tempfile::tempdir().unwrap();
     let address = free_address();
     let running = Running::start(folder.path(), address);
+    #[expect(clippy::disallowed_methods, reason = "it asks the program itself")]
     let mut stream = TcpStream::connect(address).unwrap();
     stream.write_all(b"GET / HTTP/1.1\r\nhost: loc").unwrap();
     assert!(running.stops_within(Duration::from_secs(9)));

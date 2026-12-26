@@ -8,8 +8,10 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Reads a text setting, or says in plain words why it cannot be used, without repeating it.
-pub type Reader = fn(&str) -> Result<(), String>;
+use crate::monitor::Unreadable;
+
+/// Reads a text setting, or says why it cannot be used.
+pub type Reader = fn(&str) -> Result<(), Unreadable>;
 
 /// A setting that a plugin takes.
 #[derive(Clone, Debug)]
@@ -140,10 +142,10 @@ impl Setting {
                 if text.chars().count() > *longest {
                     return Err(format!("{}: at most {longest} characters.", self.label));
                 }
-                if text.chars().any(char::is_control) {
+                if text.contains(['\n', '\r']) {
                     return Err(format!("{}: write it in one line.", self.label));
                 }
-                reads.map_or(Ok(()), |reads| reads(text))
+                reads.map_or(Ok(()), |reads| reads(text).map_err(|wrong| wrong.to_string()))
             }
             (Field::Number { least, most }, Value::Number(number)) => {
                 if (least..=most).contains(&number) {
@@ -188,6 +190,20 @@ impl Settings {
     pub fn as_declared(&self, declared: &[Setting]) -> Self {
         let value = |one: &Setting| self.0.get(&one.id).unwrap_or(&one.starts).clone();
         Self(declared.iter().map(|one| (one.id.clone(), value(one))).collect())
+    }
+
+    /// These values as a form can show them: as [`as_declared`](Self::as_declared), and one of another type than its
+    /// setting takes gives way to what the setting starts with, since no field could hold it.
+    #[must_use]
+    pub fn in_form(&self, declared: &[Setting]) -> Self {
+        let mut settings = self.as_declared(declared);
+        for one in declared {
+            let same = settings.get(&one.id).map(std::mem::discriminant) == Some(std::mem::discriminant(&one.starts));
+            if !same {
+                settings.0.insert(one.id.clone(), one.starts.clone());
+            }
+        }
+        settings
     }
 
     /// Whether every value is one its setting takes, or why the first is not.
@@ -235,10 +251,14 @@ impl Settings {
         self.0.get_mut(id)
     }
 
+    pub fn set(&mut self, id: &str, value: impl Into<Value>) {
+        self.0.insert(id.into(), value.into());
+    }
+
     /// The same settings, with `value` as `id`.
     #[must_use]
     pub fn with(mut self, id: &str, value: impl Into<Value>) -> Self {
-        self.0.insert(id.into(), value.into());
+        self.set(id, value);
         self
     }
 
@@ -273,6 +293,14 @@ impl Settings {
             .map(|(id, found)| Ok((id, value(found)?)))
             .collect::<Result<_, _>>()
             .map(Self)
+    }
+}
+
+/// As the database has them. What cannot be read is no settings at all, so that one broken row does not keep the others
+/// from being read: its monitor then misses a setting it needs, and cannot be checked.
+impl From<String> for Settings {
+    fn from(json: String) -> Self {
+        Self::from_json(&json).unwrap_or_default()
     }
 }
 
@@ -359,7 +387,7 @@ mod tests {
             if text == "good" {
                 Ok(())
             } else {
-                Err("Write good.".into())
+                Err(Unreadable("Write good."))
             }
         };
         let setting = Setting::text("word", "Word", 20).read_by(reader);
@@ -383,6 +411,7 @@ mod tests {
             Err("Redirects: not the kind of value it takes.".into())
         );
         assert_eq!(read.unfit(&declared()).map(|one| one.id.as_str()), Some("redirects"));
+        assert_eq!(kept.in_form(&declared()).number("redirects"), 5);
         assert!(read.with("redirects", 5).unfit(&declared()).is_none());
     }
 

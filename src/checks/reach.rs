@@ -2,7 +2,10 @@
 //!
 //! Every connection of a check or of a webhook is made here, so that a name is resolved once, its addresses judged, and
 //! the connection made to an address that was judged. Whoever follows a redirect calls [`Policy::connect`] again for
-//! each hop, and goes through no proxy, which would resolve the name by itself.
+//! each hop, and goes through no proxy, which would resolve the name by itself. `clippy.toml` refuses the calls below
+//! everywhere else.
+
+#![allow(clippy::disallowed_methods, reason = "this is where the connections are made")]
 
 use std::fmt;
 use std::io::{self, ErrorKind};
@@ -121,6 +124,11 @@ impl Policy {
             .iter()
             .any(|network| network.is_single() && network.holds(ip))
     }
+}
+
+/// The addresses of `name`, as this machine resolves it. Nothing connects to them.
+pub async fn resolve(name: &str) -> io::Result<Vec<IpAddr>> {
+    Ok(lookup_host((name, 0)).await?.map(|address| address.ip()).collect())
 }
 
 /// An address that may not be reached.

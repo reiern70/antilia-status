@@ -6,7 +6,7 @@ use antilia_status::alerts::ChannelKind;
 use antilia_status::checks::CheckResult;
 use antilia_status::incidents::{Incident, IncidentEvent, follow, monitor_paused};
 use antilia_status::maintenance::{Maintenance, Repeats};
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::store::{Recorded, Store};
 use common::{monitor, store};
 
@@ -18,7 +18,7 @@ async fn shop(store: &Store) -> Monitor {
         failures_to_open: 3,
         public: true,
         public_name: "The shop".into(),
-        ..monitor("shop-eu-1", Kind::Http, "https://10.0.0.7/health?token=secret")
+        ..monitor("shop-eu-1", "http", "https://10.0.0.7/health?token=secret")
     };
     let id = store.add_monitor(&given).await.unwrap();
     store.monitor(id).await.unwrap().unwrap()

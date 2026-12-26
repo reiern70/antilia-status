@@ -2,7 +2,7 @@
 
 use sqlx::SqliteConnection;
 
-use crate::monitor::{Kind, Monitor};
+use crate::monitor::Monitor;
 use crate::state::State;
 use crate::store::Store;
 use crate::{incidents, now};
@@ -74,24 +74,19 @@ impl Store {
     pub async fn add_monitor(&self, monitor: &Monitor) -> Result<i64, sqlx::Error> {
         let mut write = self.write().await?;
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO monitor (name, kind, address, interval_s, timeout_s, paused, failures_to_open, method, statuses,
-                 contains, redirects, cert_days, expected_ip, report_key, public, public_name, public_group)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO monitor (name, kind, address, settings, interval_s, timeout_s, paused, failures_to_open,
+                 report_key, public, public_name, public_group)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING id",
         )
         .bind(&monitor.name)
-        .bind(monitor.kind)
+        .bind(&monitor.kind)
         .bind(&monitor.address)
+        .bind(monitor.settings.to_json())
         .bind(monitor.interval_s)
         .bind(monitor.timeout_s)
         .bind(monitor.paused)
         .bind(monitor.failures_to_open)
-        .bind(&monitor.method)
-        .bind(&monitor.statuses)
-        .bind(&monitor.contains)
-        .bind(monitor.redirects)
-        .bind(monitor.cert_days)
-        .bind(&monitor.expected_ip)
         .bind(&monitor.report_key)
         .bind(monitor.public)
         .bind(&monitor.public_name)
@@ -117,22 +112,16 @@ impl Store {
             .await?;
         let Some(before) = before else { return Ok(false) };
         sqlx::query(
-            "UPDATE monitor SET revision = revision + 1, name = ?, address = ?, interval_s = ?, timeout_s = ?,
-                 failures_to_open = ?, method = ?, statuses = ?, contains = ?, redirects = ?, cert_days = ?,
-                 expected_ip = ?, public = ?, public_name = ?, public_group = ?
+            "UPDATE monitor SET revision = revision + 1, name = ?, address = ?, settings = ?, interval_s = ?,
+                 timeout_s = ?, failures_to_open = ?, public = ?, public_name = ?, public_group = ?
              WHERE id = ?",
         )
         .bind(&monitor.name)
         .bind(&monitor.address)
+        .bind(monitor.settings.to_json())
         .bind(monitor.interval_s)
         .bind(monitor.timeout_s)
         .bind(monitor.failures_to_open)
-        .bind(&monitor.method)
-        .bind(&monitor.statuses)
-        .bind(&monitor.contains)
-        .bind(monitor.redirects)
-        .bind(monitor.cert_days)
-        .bind(&monitor.expected_ip)
         .bind(monitor.public)
         .bind(&monitor.public_name)
         .bind(&monitor.public_group)
@@ -141,7 +130,7 @@ impl Store {
         .await?;
         if checks_otherwise(&before, monitor) {
             forget_last_result(&mut write, monitor.id).await?;
-        } else if before.kind != Kind::Report {
+        } else if !before.is_reported() {
             // The check that may be running records nothing, as the revision grew: another one takes its place. A job
             // keeps its time, which would be a whole interval from now: it would be found late as much later.
             check_now(&mut write, monitor.id).await?;
@@ -176,7 +165,7 @@ impl Store {
 
     /// Gives the monitor `id`, a job that reports, another secret. `false` when it is gone, or is no such monitor.
     pub async fn change_report_key(&self, id: i64, key: &str) -> Result<bool, sqlx::Error> {
-        let changed = sqlx::query("UPDATE monitor SET report_key = ? WHERE id = ? AND kind = 'report'")
+        let changed = sqlx::query("UPDATE monitor SET report_key = ? WHERE id = ? AND report_key IS NOT NULL")
             .bind(key)
             .bind(id)
             .execute(self.pool())
@@ -222,7 +211,7 @@ async fn check_now(write: &mut SqliteConnection, id: i64) -> Result<(), sqlx::Er
 async fn forget_last_result(write: &mut SqliteConnection, id: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE monitor_state SET next_check_at = 0, failures_in_row = 0, checked_at = NULL, up = NULL, millis = NULL,
-             reason = NULL, cert_expires_at = NULL
+             reason = NULL, expires_at = NULL, cannot_check = NULL, cannot_check_in_row = 0
          WHERE monitor_id = ?",
     )
     .bind(id)
@@ -234,11 +223,11 @@ async fn forget_last_result(write: &mut SqliteConnection, id: i64) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::monitor::Kind;
+    use crate::plugins::Plugins;
 
     #[test]
     fn a_name_checks_nothing_otherwise() {
-        let before = Monitor::new(Kind::Http);
+        let before = Monitor::new(Plugins::built_in().get("http").unwrap().about());
         let renamed = Monitor {
             name: "Shop".into(),
             public: true,
@@ -247,7 +236,7 @@ mod tests {
         };
         assert!(!checks_otherwise(&before, &renamed));
         let moved = Monitor {
-            address: "https://example.com".into(),
+            settings: before.settings.clone().with("address", "https://example.com"),
             ..before.clone()
         };
         assert!(checks_otherwise(&before, &moved));

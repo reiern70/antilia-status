@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use antilia_status::checks::CheckResult;
 use antilia_status::figures::Summary;
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::store::{Keep, MonitorState, Recorded, Span, Store};
 use common::{monitor, store};
 
@@ -18,7 +18,7 @@ const START: i64 = 20_000 * DAY;
 
 async fn added(store: &Store) -> Monitor {
     let id = store
-        .add_monitor(&monitor("Shop", Kind::Http, "https://shop.example"))
+        .add_monitor(&monitor("Shop", "http", "https://shop.example"))
         .await
         .unwrap();
     store.monitor(id).await.unwrap().unwrap()
@@ -93,14 +93,14 @@ async fn the_state_is_that_of_the_last_result() {
             up,
             millis,
             reason,
-            cert_expires_at,
+            expires_at,
             ..
         } = state;
-        (failures_in_row, checked_at, up, millis, reason, cert_expires_at)
+        (failures_in_row, checked_at, up, millis, reason, expires_at)
     };
     assert_eq!(state().await, (0, None, None, None, None, None));
     let good = CheckResult {
-        cert_expires_at: Some(9),
+        expires_at: Some(9),
         ..CheckResult::up(START, 100)
     };
     keep(&store, &shop, good).await;

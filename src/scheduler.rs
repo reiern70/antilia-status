@@ -15,9 +15,10 @@ use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::bell::{Bell, CHANGED, Changes};
-use crate::checks::{CheckResult, Checker};
-use crate::monitor::{Kind, Monitor};
+use crate::checks::Checker;
+use crate::monitor::Monitor;
 use crate::now;
+use crate::plugins::Outcome;
 use crate::reports;
 use crate::store::{Planned, Store};
 
@@ -46,11 +47,11 @@ pub async fn check_monitors(store: Store, checker: Checker, bell: Bell) {
 
 /// Who makes a check: the [`Checker`], but in tests.
 trait Check: Send + Sync + 'static {
-    fn check(&self, monitor: &Monitor) -> impl Future<Output = CheckResult> + Send;
+    fn check(&self, monitor: &Monitor) -> impl Future<Output = Outcome> + Send;
 }
 
 impl Check for Checker {
-    fn check(&self, monitor: &Monitor) -> impl Future<Output = CheckResult> + Send {
+    fn check(&self, monitor: &Monitor) -> impl Future<Output = Outcome> + Send {
         self.check(monitor)
     }
 }
@@ -178,7 +179,7 @@ impl<C: Check> Parts<C> {
             return Ok(());
         }
         let began = now();
-        if monitor.kind == Kind::Report {
+        if monitor.is_reported() {
             if let Some(result) = reports::late(&self.store, &monitor).await? {
                 // Each interval without a report is one more failure.
                 let next = result.checked_at + millis(monitor.interval_s);
@@ -187,10 +188,19 @@ impl<C: Check> Parts<C> {
             }
             return Ok(());
         }
-        let result = self.checker.check(&monitor).await;
+        let outcome = self.checker.check(&monitor).await;
         let next = next_check(monitor.id, monitor.interval_s, began, now());
-        let recorded = self.store.record_and_plan(&monitor, &result, next).await?;
-        self.bell.recorded(id, recorded);
+        match outcome {
+            Outcome::Found(result) => {
+                let recorded = self.store.record_and_plan(&monitor, &result, next).await?;
+                self.bell.recorded(id, recorded);
+            }
+            Outcome::CannotCheck(reason) => {
+                if self.store.cannot_check(&monitor, &reason, next).await? {
+                    self.bell.result_of(id);
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -277,6 +287,8 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+    use crate::checks::CheckResult;
+    use crate::plugins::Plugins;
 
     /// A place that is easy to read: 2023-11-14, 22:13:20.
     const NOW: i64 = 1_700_000_000_000;
@@ -356,7 +368,7 @@ mod tests {
     }
 
     impl Check for Fake {
-        async fn check(&self, monitor: &Monitor) -> CheckResult {
+        async fn check(&self, monitor: &Monitor) -> Outcome {
             {
                 let mut seen = self.seen.lock().unwrap();
                 seen.began.push(monitor.name.clone());
@@ -368,7 +380,10 @@ mod tests {
             assert_ne!(monitor.name, "broken", "as the test wants");
             sleep(self.takes).await;
             self.seen.lock().unwrap().ended += 1;
-            CheckResult::up(now(), 1)
+            if monitor.name == "blind" {
+                return Outcome::CannotCheck("as the test wants".into());
+            }
+            Outcome::Found(CheckResult::up(now(), 1))
         }
     }
 
@@ -414,7 +429,7 @@ mod tests {
             let monitor = Monitor {
                 name: name.into(),
                 interval_s,
-                ..Monitor::new(Kind::Tcp)
+                ..Monitor::new(Plugins::built_in().get("tcp").unwrap().about())
             };
             self.store.add_monitor(&monitor).await.unwrap()
         }
@@ -500,7 +515,8 @@ mod tests {
         let site = Site::new(Fake::default()).await;
         let job = Monitor {
             name: "job".into(),
-            ..Monitor::new(Kind::Report)
+            report_key: Some("key".into()),
+            ..Monitor::new(Plugins::built_in().get("report").unwrap().about())
         };
         let id = site.store.add_monitor(&job).await.unwrap();
         site.start(5);
@@ -585,5 +601,30 @@ mod tests {
         site.start(1);
         until("the other goes on", || site.fake.count("whole") >= 3).await;
         assert_eq!(site.fake.count("broken"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_monitor_that_cannot_be_checked_has_no_result_and_is_tried_again() {
+        let site = Site::new(Fake::new(Duration::ZERO)).await;
+        let id = site.add("blind", 1).await;
+        site.start(1);
+        until("it is tried again", || site.fake.count("blind") >= 3).await;
+        let known = site.store.state(id).await.unwrap().unwrap();
+        assert!(known.cannot_check_in_row >= 2, "{known:?}");
+        assert_eq!(known.cannot_check.as_deref(), Some("as the test wants"));
+        assert_eq!((known.up, known.failures_in_row), (None, 0));
+        let states = site.store.states(None, now()).await.unwrap();
+        assert_eq!(states[&id], crate::state::State::CannotCheck);
+
+        site.change(id, "name = 'seen'").await;
+        until("it is checked", || {
+            site.fake.seen.lock().unwrap().ended > 3 && site.fake.count("seen") >= 2
+        })
+        .await;
+        let known = site.store.state(id).await.unwrap().unwrap();
+        assert_eq!(
+            (known.up, known.cannot_check, known.cannot_check_in_row),
+            (Some(true), None, 0)
+        );
     }
 }

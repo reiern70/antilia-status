@@ -4,7 +4,7 @@ mod common;
 
 use antilia_status::bell::{CHANGED, Changes};
 use antilia_status::checks::CheckResult;
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::now;
 use antilia_status::pages::Id;
 use antilia_status::pages::monitor::MonitorPage;
@@ -19,7 +19,7 @@ const MINUTE: i64 = 60_000;
 async fn add(site: &Site, name: &str, checks: &[(i64, Result<u32, &str>)]) -> Monitor {
     let id = site
         .store
-        .add_monitor(&monitor(name, Kind::Http, "https://shop.example/health?key=secret"))
+        .add_monitor(&monitor(name, "http", "https://shop.example/health?key=secret"))
         .await
         .unwrap();
     let monitor = site.store.monitor(id).await.unwrap().unwrap();

@@ -17,6 +17,8 @@ pub mod webhooks;
 use bails::{Component, Error, ErrorKind, PageLink, Result, template};
 use serde::{Deserialize, Serialize};
 
+use crate::checks::Checker;
+use crate::plugins::Plugins;
 use crate::store::Store;
 
 /// The navigation around an administrator's page.
@@ -53,6 +55,13 @@ pub fn store(found: Option<&Store>) -> Result<Store> {
     found
         .cloned()
         .ok_or_else(|| Error::new(ErrorKind::Internal, "the application has no store"))
+}
+
+/// The plugins of the checker a page or a handler finds with `cx.extension()`.
+pub fn plugins(found: Option<&Checker>) -> Result<Plugins> {
+    found
+        .map(|checker| checker.plugins.clone())
+        .ok_or_else(|| Error::new(ErrorKind::Internal, "the application has no checker"))
 }
 
 /// The error page of a failed query.

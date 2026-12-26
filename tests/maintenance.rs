@@ -5,7 +5,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use antilia_status::maintenance::{Maintenance, PublicMaintenance, Repeats, end_of, monitors_in};
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::now;
 use antilia_status::scheduler;
 use antilia_status::store::Store;
@@ -25,7 +25,7 @@ fn plan(title: &str, start: i64, end: i64, repeats: Repeats) -> Maintenance {
 }
 
 async fn add_monitor(store: &Store, name: &str) -> i64 {
-    let monitor = monitor(name, Kind::Http, "https://private.example");
+    let monitor = monitor(name, "http", "https://private.example");
     store.add_monitor(&monitor).await.unwrap()
 }
 
@@ -89,7 +89,7 @@ async fn the_public_page_is_given_public_monitors_and_near_periods() {
     let shown = |name: &str, public_name: &str| Monitor {
         public: true,
         public_name: public_name.into(),
-        ..monitor(name, Kind::Http, "https://private.example")
+        ..monitor(name, "http", "https://private.example")
     };
     let shop = store.add_monitor(&shown("shop-eu-1", "Shop")).await.unwrap();
     let blog = store.add_monitor(&shown("Blog", "")).await.unwrap();

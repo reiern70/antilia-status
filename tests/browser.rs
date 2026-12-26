@@ -12,7 +12,7 @@ use antilia_status::bell::Bell;
 use antilia_status::checks::reach::Policy;
 use antilia_status::checks::{CheckResult, Checker};
 use antilia_status::maintenance::{Maintenance, Repeats};
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::store::incidents::NewIncident;
 use antilia_status::{now, scheduler};
 use bails::Mode;
@@ -91,10 +91,10 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     tab.click(&by_path("add")).await;
     tab.wait_for_page("/admin/monitors/edit", "New monitor: web address")
         .await;
-    tab.click(&by_path("kinds:tcp")).await;
+    tab.click(&by_path("kinds:kind:tcp:open")).await;
     tab.wait_for_page("/admin/monitors/edit", "New monitor: port").await;
     tab.fill(&by_path("form:name"), "Shop").await;
-    tab.fill(&by_path("form:asked:address"), &address).await;
+    tab.fill(&by_path("form:settings:address:value"), &address).await;
     tab.click(&by_path("form:public")).await;
     tab.click(&by_path("form:save")).await;
     tab.wait_for_page("/admin/monitors", "Monitors").await;
@@ -168,7 +168,7 @@ async fn full(site: &Site) -> Vec<String> {
         public: true,
         public_group: long(80),
         failures_to_open: 1,
-        ..monitor(&long(80), Kind::Http, &format!("https://shop.example/{}", long(200)))
+        ..monitor(&long(80), "http", &format!("https://shop.example/{}", long(200)))
     };
     let shop = store.add_monitor(&wide).await.unwrap();
     let watched = store.monitor(shop).await.unwrap().unwrap();
@@ -183,7 +183,7 @@ async fn full(site: &Site) -> Vec<String> {
     }
     let job = Monitor {
         report_key: Some(long(43)),
-        ..monitor("Backup", Kind::Report, "")
+        ..monitor("Backup", "report", "")
     };
     let job = store.add_monitor(&job).await.unwrap();
     let opened = NewIncident {

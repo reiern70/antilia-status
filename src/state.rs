@@ -8,6 +8,8 @@ pub enum State {
     Down,
     /// It failed, but not yet often enough to open an incident.
     Failing,
+    /// Its checks cannot be made, so nobody knows. An open incident is still told.
+    CannotCheck,
     /// A planned maintenance is on, whether it answers or not.
     Maintenance,
     Up,
@@ -25,6 +27,8 @@ pub struct Facts {
     pub in_maintenance: bool,
     /// Whether its checks have an incident open.
     pub incident_open: bool,
+    /// Whether its last check could not be made.
+    pub cannot_check: bool,
     /// What its last check found, `None` before the first.
     pub up: Option<bool>,
 }
@@ -35,6 +39,7 @@ impl State {
             _ if facts.paused => Self::Paused,
             _ if facts.in_maintenance => Self::Maintenance,
             _ if facts.incident_open => Self::Down,
+            _ if facts.cannot_check => Self::CannotCheck,
             None => Self::Unchecked,
             Some(true) => Self::Up,
             Some(false) => Self::Failing,
@@ -45,6 +50,7 @@ impl State {
         match self {
             Self::Down => "Down",
             Self::Failing => "Failing",
+            Self::CannotCheck => "Cannot be checked",
             Self::Maintenance => "Maintenance",
             Self::Up => "Up",
             Self::Unchecked => "Not checked yet",
@@ -56,7 +62,7 @@ impl State {
     pub fn class(self) -> &'static str {
         match self {
             Self::Down => "down",
-            Self::Failing => "partial",
+            Self::Failing | Self::CannotCheck => "partial",
             Self::Maintenance => "planned",
             Self::Up => "up",
             Self::Unchecked | Self::Paused => "none",
@@ -76,9 +82,11 @@ mod tests {
         assert_eq!(State::of(checked(Some(false))), State::Failing);
         for up in [None, Some(true), Some(false)] {
             let mut facts = Facts {
-                incident_open: true,
+                cannot_check: true,
                 ..checked(up)
             };
+            assert_eq!(State::of(facts), State::CannotCheck);
+            facts.incident_open = true;
             assert_eq!(State::of(facts), State::Down);
             facts.in_maintenance = true;
             assert_eq!(State::of(facts), State::Maintenance);

@@ -7,25 +7,71 @@ use std::io;
 use std::net::IpAddr;
 use std::time::Instant;
 
-use tokio::net::lookup_host;
+use bails::BoxFuture;
+use url::Host;
 
 use crate::checks::CheckResult;
-use crate::monitor::{Monitor, dns_name, expected_ip};
+use crate::monitor::Unreadable;
+use crate::plugins::settings::{Setting, Settings};
+use crate::plugins::{About, Asked, Outcome, Plugin, Results, Starts};
 
 /// How many addresses a reason names: whoever answers for the name chooses how many there are.
 const SHOWN: usize = 4;
 
-/// Checks that the name of `monitor` resolves, and to the expected address if it has one. The caller bounds its time.
-pub async fn check(monitor: &Monitor, checked_at: i64) -> CheckResult {
-    let (name, expected) = match (dns_name(&monitor.address), expected_ip(&monitor.expected_ip)) {
+/// The plugin of a name in DNS.
+pub struct Dns(About);
+
+impl Default for Dns {
+    fn default() -> Self {
+        Self(About {
+            id: "dns".into(),
+            name: "Name in DNS".into(),
+            results: Results::Asked,
+            settings: vec![
+                Setting::text("address", "Name in DNS", 2000)
+                    .required()
+                    .example("example.com")
+                    .read_by(|text| dns_name(text).map(drop)),
+                Setting::text("expected_ip", "IP address it must have", 100)
+                    .help("Leave it empty when any address will do.")
+                    .read_by(|text| expected_ip(text).map(drop)),
+            ],
+            starts: Starts::ASKED,
+            expires: None,
+        })
+    }
+}
+
+impl Plugin for Dns {
+    fn about(&self) -> &About {
+        &self.0
+    }
+
+    fn address(&self, settings: &Settings) -> String {
+        settings.text("address").to_owned()
+    }
+
+    fn check<'a>(&'a self, asked: Asked<'a>) -> BoxFuture<'a, Outcome> {
+        Box::pin(async move { Outcome::Found(check(asked).await) })
+    }
+}
+
+/// Checks that the name resolves, and to the expected address if it has one. The caller bounds its time.
+async fn check(asked: Asked<'_>) -> CheckResult {
+    let (settings, checked_at) = (asked.settings, asked.checked_at);
+    let read = (
+        dns_name(settings.text("address")),
+        expected_ip(settings.text("expected_ip")),
+    );
+    let (name, expected) = match read {
         (Ok(name), Ok(expected)) => (name, expected),
         (Err(error), _) | (_, Err(error)) => return CheckResult::down(checked_at, error.to_string()),
     };
     let began = Instant::now();
-    let found = lookup_host((name.as_str(), 0)).await;
+    let found = asked.net.resolve(&name).await;
     let millis = began.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
     let judged = match found {
-        Ok(found) => judge(&name, found.map(|address| address.ip()), expected),
+        Ok(found) => judge(&name, found.into_iter(), expected),
         Err(error) => Err(why_not_found(&name, &error)),
     };
     match judged {
@@ -68,17 +114,59 @@ fn why_not_found(name: &str, error: &io::Error) -> String {
     }
 }
 
+/// Reads the address of a DNS monitor, a name as `example.com`. One in another script is given as DNS writes it, `xn--…`.
+pub fn dns_name(text: &str) -> Result<String, Unreadable> {
+    let wrong = Unreadable("Write a name alone, as example.com.");
+    let name = match Host::parse(text.trim()) {
+        Ok(Host::Domain(name)) => name,
+        Ok(_) => return Err(Unreadable("Write a name, as example.com, not an IP address.")),
+        Err(_) => return Err(wrong),
+    };
+    // A dot at the end says that the name is whole.
+    let labels = name.strip_suffix('.').unwrap_or(&name);
+    let readable = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    if labels.len() <= 253 && labels.split('.').all(readable) {
+        Ok(name)
+    } else {
+        Err(wrong)
+    }
+}
+
+/// Reads the address a DNS monitor's name must resolve to; `None` when any will do.
+pub fn expected_ip(text: &str) -> Result<Option<IpAddr>, Unreadable> {
+    match text.trim() {
+        "" => Ok(None),
+        text => text
+            .parse()
+            .map(|address: IpAddr| Some(address.to_canonical()))
+            .map_err(|_| Unreadable("Write one IP address, as 192.0.2.1 or 2001:db8::1, or nothing.")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::monitor::Kind;
+    use crate::checks::http::Tls;
+    use crate::checks::reach::Policy;
+    use crate::plugins::Net;
 
-    fn monitor(address: &str, expected_ip: &str) -> Monitor {
-        Monitor {
-            address: address.into(),
-            expected_ip: expected_ip.into(),
-            ..Monitor::new(Kind::Dns)
-        }
+    async fn check_of(address: &str, expected_ip: &str) -> CheckResult {
+        let settings = Settings::default()
+            .with("address", address)
+            .with("expected_ip", expected_ip);
+        let tls = Tls::with_roots(rustls::RootCertStore::empty());
+        check(Asked {
+            settings: &settings,
+            checked_at: 7,
+            timeout_s: 10,
+            net: Net::new(&Policy::default(), &tls),
+        })
+        .await
     }
 
     fn addresses(texts: &[&str]) -> impl Iterator<Item = IpAddr> {
@@ -88,14 +176,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_name_that_resolves_is_up() {
-        let result = check(&monitor("localhost", ""), 7).await;
+        let result = check_of("localhost", "").await;
         assert!(result.up && result.millis.is_some(), "{result:?}");
         assert_eq!((result.checked_at, result.reason), (7, None));
     }
 
     #[tokio::test]
     async fn a_name_that_resolves_elsewhere_is_down() {
-        let result = check(&monitor("localhost", "192.0.2.1"), 7).await;
+        let result = check_of("localhost", "192.0.2.1").await;
         assert!(!result.up && result.millis.is_none(), "{result:?}");
         let reason = result.reason.unwrap();
         assert!(reason.starts_with("localhost resolves to "), "{reason}");
@@ -104,8 +192,8 @@ mod tests {
 
     #[tokio::test]
     async fn settings_that_cannot_be_read_are_down() {
-        for wrong in [monitor("", ""), monitor("127.0.0.1", ""), monitor("localhost", "abc")] {
-            let result = check(&wrong, 7).await;
+        for (address, expected_ip) in [("", ""), ("127.0.0.1", ""), ("localhost", "abc")] {
+            let result = check_of(address, expected_ip).await;
             assert!(!result.up && result.reason.is_some(), "{result:?}");
         }
     }
@@ -159,5 +247,40 @@ mod tests {
             reason("failed to lookup address information: Name or service not known"),
             "a.test does not resolve to an address."
         );
+    }
+
+    #[test]
+    fn a_dns_name_is_a_name_alone() {
+        assert_eq!(dns_name(" Example.com "), Ok("example.com".into()));
+        assert_eq!(dns_name("example.com."), Ok("example.com.".into()));
+        assert_eq!(dns_name("münchen.example"), Ok("xn--mnchen-3ya.example".into()));
+        assert!(dns_name("localhost").is_ok() && dns_name("_a.example.com").is_ok());
+        let (long_label, long_name) = ("a".repeat(64), "a.".repeat(127) + "a");
+        for wrong in [
+            "",
+            ".",
+            "a..b",
+            "a b",
+            "*.example.com",
+            "example.com:53",
+            "https://example.com",
+            "192.0.2.1",
+            "[::1]",
+            &long_label,
+            &long_name,
+        ] {
+            assert!(dns_name(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn an_expected_address_is_one_or_none() {
+        assert_eq!(expected_ip(" "), Ok(None));
+        assert_eq!(expected_ip(" 192.0.2.1 "), Ok(Some("192.0.2.1".parse().unwrap())));
+        assert_eq!(expected_ip("::ffff:192.0.2.1"), Ok(Some("192.0.2.1".parse().unwrap())));
+        assert!(matches!(expected_ip("2001:db8::1"), Ok(Some(IpAddr::V6(_)))));
+        for wrong in ["example.com", "192.0.2", "192.0.2.1, 192.0.2.2", "192.0.2.0/24"] {
+            assert!(expected_ip(wrong).is_err(), "{wrong}");
+        }
     }
 }

@@ -9,7 +9,7 @@ use std::time::Duration;
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
 use antilia_status::maintenance::{Maintenance, Repeats};
-use antilia_status::monitor::{Kind, Monitor};
+use antilia_status::monitor::Monitor;
 use antilia_status::now;
 use antilia_status::reports::{self, ReportAddress};
 use antilia_status::scheduler;
@@ -26,7 +26,7 @@ async fn job(store: &Store) -> (Monitor, String) {
         interval_s: 3600,
         timeout_s: 60,
         report_key: Some(key.clone()),
-        ..monitor("Backup", Kind::Report, "")
+        ..monitor("Backup", "report", "")
     };
     let id = store.add_monitor(&given).await.unwrap();
     (store.monitor(id).await.unwrap().unwrap(), key)
@@ -82,8 +82,13 @@ async fn an_unknown_key_is_not_found_and_not_told_back() {
         assert_eq!(answer.status(), StatusCode::NOT_FOUND);
         assert!(!answer.text().contains(&key));
     }
-    // The key of a monitor that became one of another kind calls nothing.
-    set(&site.store, job.id, "UPDATE monitor SET kind = 'http' WHERE id = ?").await;
+    // The key a monitor no longer has calls nothing.
+    set(
+        &site.store,
+        job.id,
+        "UPDATE monitor SET kind = 'http', report_key = NULL WHERE id = ?",
+    )
+    .await;
     let answer = caller.fetch_url(reports::path(&key)).await;
     assert_eq!(answer.status(), StatusCode::NOT_FOUND);
     assert_eq!(state(&site.store, job.id).await, (0, None));
