@@ -21,6 +21,7 @@ pub mod scheduler;
 pub mod state;
 pub mod store;
 
+use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::form::FormTextsExt;
 use bails::{App, AppBuilder, Texts};
 
@@ -39,10 +40,14 @@ pub fn now() -> i64 {
 pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
     let texts = Texts::builder()
         .form_texts(&["en"])
+        .widget_texts(&["en"])
+        .add("en", include_str!("pages/texts.ftl"))
         .default_language("en")
         .build()
         .expect("the texts read");
     App::builder()
+        .widgets()
+        .websockets()
         .mount::<pages::status::StatusPage>("/")
         .mount::<pages::sign_in::SignInPage>("/sign-in")
         .mount::<pages::account::AccountPage>("/admin/account")
@@ -54,6 +59,7 @@ pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
         .mount::<pages::incident::IncidentPage>("/admin/incidents/{id}")
         .mount::<pages::maintenance::MaintenancePage>("/admin/maintenance")
         .mount::<pages::alerts::AlertsPage>("/admin/alerts")
+        .mount_resource::<pages::favicon::Favicon>(pages::favicon::PATH)
         .mount_resource::<reports::ReportAddress>("/report/{key}")
         .mount::<pages::webhooks::WebhooksPage>("/admin/alerts/webhooks")
         .mount::<pages::webhooks::WebhookFormPage>("/admin/alerts/webhooks/edit")

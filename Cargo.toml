@@ -9,6 +9,8 @@ repository = "https://github.com/reiern70/antilia-status"
 publish = false
 
 [dependencies]
+# Bails' widgets: the tables and the dialogs of an administrator's pages.
+antilia-widgets = { git = "https://github.com/reiern70/bails", branch = "main", default-features = false }
 argon2 = "0.6"
 axum = "0.8"
 # The main branch, as Cargo.lock pins it, until 0.2.0 is on crates.io.

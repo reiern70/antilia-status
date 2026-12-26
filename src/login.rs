@@ -27,6 +27,7 @@ use bails::{Error, ErrorKind, EventContext, Result};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
+use crate::pages::favicon;
 use crate::pages::status::StatusPage;
 use crate::store::Store;
 
@@ -78,9 +79,10 @@ impl AccessRule for Rule {
         }
     }
 
-    /// Open is only the address a job calls (issue #18), whose key is its login. Bails' own assets are not asked for.
+    /// Open are only the icon of the pages, and the address a job calls (issue #18), whose key is its login. Bails' own
+    /// assets are not asked for.
     fn resource(&self, cx: &AccessContext<'_>) -> Access {
-        if cx.route() == REPORT {
+        if cx.route() == REPORT || cx.route() == favicon::PATH {
             Access::Allow
         } else {
             Self::signed_in(cx)

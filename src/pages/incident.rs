@@ -1,5 +1,6 @@
 //! One incident and its notes. Issue #12.
 
+use antilia_widgets::NotifyExt;
 use bails::form::{Length, Level};
 use bails::{
     Button, CheckBox, Component, ComponentExt, ComponentPath, Container, DataPage, Error, ErrorKind, EventContext,
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bell::{Bell, CHANGED, Changes};
 use crate::incidents::IncidentNote;
-use crate::pages::incidents::{IncidentsPage, IncidentsParams, NOTE_MAX, TITLE_MAX, state, when};
+use crate::pages::incidents::{IncidentsPage, NOTE_MAX, TITLE_MAX, state, when};
 use crate::pages::monitor::MonitorPage;
 use crate::pages::{Id, admin_layout, database, store, time};
 use crate::store::incidents::{ClosedByHand, NamedIncident};
@@ -77,7 +78,7 @@ impl DataPage for IncidentPage {
     fn build(_page: &Shown) -> Box<dyn Component<Shown>> {
         Box::new(IncidentView {
             layout: admin_layout(),
-            all: PageLink::to::<IncidentsPage>(|_: &Shown| IncidentsParams::default()),
+            all: PageLink::to::<IncidentsPage>(|_: &Shown| ()),
             incident: Container::new(incident_view::Incident {
                 messages: FeedbackPanel::of(&INCIDENT),
                 facts: Container::new(incident_view::incident::Facts {
@@ -288,8 +289,8 @@ fn answer(result: Result<Did>, cx: &mut EventContext<'_>) {
             cx.add(&INCIDENT);
         }
         Ok(Did::Gone) => {
-            cx.message_on_next_page(Level::Warning, "The incident was deleted meanwhile.");
-            if let Err(error) = cx.redirect::<IncidentsPage>(IncidentsParams::default()) {
+            cx.notify(Level::Warning, "The incident was deleted meanwhile.");
+            if let Err(error) = cx.redirect::<IncidentsPage>(()) {
                 cx.fail(error);
             }
         }
