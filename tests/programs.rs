@@ -624,3 +624,33 @@ async fn a_form_opened_before_the_program_is_there_loses_no_setting() {
     );
     assert_eq!(saved.name, "Other");
 }
+
+#[tokio::test]
+async fn a_form_whose_program_went_is_not_saved() {
+    let folder = folder();
+    install_check(folder.path(), "up.sh", "echo '{\"up\": true}'");
+    let known = checker(folder.path());
+    let program = known.plugins.programs().get("program-up").unwrap();
+    assert!(program.describe().await.is_ok());
+    let mut site = Site::with(known.clone()).await;
+    let mut kept = monitor_of("program-up");
+    kept.settings.set("key", "");
+    let id = site.store.add_monitor(&kept).await.unwrap();
+    site.tester
+        .start::<MonitorFormPage>(MonitorFormParams {
+            id: Some(id),
+            kind: None,
+        })
+        .await
+        .assert_invisible("form:gone");
+
+    // As after a start of the server: the page is there still, and the program has not described itself yet.
+    let mut tester = site.tester.with_extension(checker(folder.path()));
+    tester.form("form").fill("name", "Other").submit_with("save").await;
+    tester
+        .assert_page::<MonitorFormPage>()
+        .assert_contains("Not saved: ")
+        .assert_contains("Open this page again.");
+    let saved = site.store.monitor(id).await.unwrap().unwrap();
+    assert_eq!((saved.name, saved.settings), (kept.name, kept.settings));
+}
