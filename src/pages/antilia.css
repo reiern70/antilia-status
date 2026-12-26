@@ -53,6 +53,7 @@ a { color: var(--sea); }
 .status .state { font-weight: 600; }
 .status p { margin: 0; }
 .status .notes > li { margin-top: .75rem; padding-left: .75rem; border-left: 2px solid var(--line); }
+.status .notes div > p + p { margin-top: .5rem; }
 .status footer { margin-top: 2.5rem; font-size: .875rem; }
 .days { display: block; width: 100%; height: 2rem; margin: .5rem 0 .25rem; }
 .ends { display: flex; justify-content: space-between; font-size: .875rem; }
