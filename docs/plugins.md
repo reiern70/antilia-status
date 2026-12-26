@@ -3,19 +3,18 @@
 Each kind of thing that Antilia Status monitors is a plugin. The plugin knows its settings and how to check once. The server
 does the rest for all of them: the form, the schedule, the time limit, the incidents, the alerts, the history and the pages.
 
-There are two ways to add one:
+There are three ways to add one:
 
-| | A program in a folder | Compiled in |
-|---|---|---|
-| Written in | any language | Rust, in this repository |
-| Added by | the server's owner, who puts a file into a folder | a pull request, and a new build |
-| Its connections | its own: nothing keeps it from your private network | the server's, held to `ANTILIA_ALLOWED_NETWORKS` |
-| Good for | what only you need, or what a tool of yours can check already | what many need |
+| | A module in a folder | A program in a folder | Compiled in |
+|---|---|---|---|
+| Written in | Rust, or what else makes plain [WebAssembly](#a-module-in-webassembly) | any language | Rust, in this repository |
+| Added by | the server's owner, who puts a file into a folder | the same | a pull request, and a new build |
+| Its connections | the server's, over HTTP and TCP, with TLS or without, held to `ANTILIA_ALLOWED_NETWORKS` | its own: nothing keeps it from your private network | the server's, held to `ANTILIA_ALLOWED_NETWORKS` |
+| What it sees of the machine | nothing, on every system | what [Linux lets it](#what-it-is-kept-from) | all that the server does |
+| Good for | what asks over HTTP or TCP, also when somebody else wrote it, and in the Docker image | what a tool of yours can check already, and what is neither, as ping | what many need |
 
-A third is being tried and cannot be used yet: [a module in WebAssembly](plugins-design.md#modules-in-webassembly), behind
-the cargo feature `wasm`. Nothing loads one from the folder so far.
-
-The first and longer part here is on programs; [the second](#a-plugin-that-is-compiled-in) on what is compiled in.
+What comes first is on programs. A [module](#a-module-in-webassembly) speaks the same JSON, and is told after them; what is
+[compiled in](#a-plugin-that-is-compiled-in) comes last.
 
 ## A program is trusted code
 
@@ -26,7 +25,7 @@ Read this before you install one. It is a program of somebody, run on your serve
 - It gets the settings of its monitors, their secrets with them, and the network is open to it: it can send them away.
 - So only the server's owner installs one, by putting it into a folder that the configuration names. No page does.
 
-Install only what you have read or whose author you trust. [Installing](installing.md#plugins-that-are-programs) tells how
+Install only what you have read or whose author you trust. [Installing](installing.md#the-folder-of-the-plugins) tells how
 to keep the folder.
 
 ### What it is kept from
@@ -65,15 +64,23 @@ processes it leaves behind.
 
 ## The folder
 
-`ANTILIA_PLUGINS` names it. Each executable file directly in it is a plugin, called `program-` and its name without the
-extension: `free_space.py` is `program-free_space`. The monitors keep that name, so do not change it. It has letters,
-digits, `-` and `_`. Of two files that differ in the extension alone, neither is used.
+`ANTILIA_PLUGINS` names it. Each of these files directly in it is a plugin:
 
-The server looks into the folder as it starts, and has each program describe itself. The log says what became of each. A
-monitor whose program is gone, or cannot be used, keeps its settings and cannot be checked: that is no failure and opens
-no incident, but you are told of it.
+- One whose extension is `wasm` is a module, called `wasm-` and its name without the extension: `health_report.wasm` is
+  `wasm-health_report`. It need not be executable. If it is, it is a module all the same, and never run as a program.
+- Any other that is executable is a program, called `program-` and its name without the extension: `free_space.py` is
+  `program-free_space`.
 
-## How it is run
+The monitors keep that name, so do not change it. It has at most 60 letters, digits, `-` and `_`. Of two programs that
+differ in the extension alone, neither is used. A program and a module do not get in each other's way: `x.py` and `x.wasm`
+are two plugins, `program-x` and `wasm-x`.
+
+The server looks into the folder as it starts, and has each plugin describe itself, beside each other: a slow or a broken
+one holds up neither the start nor the others. The log says what became of each. A monitor whose plugin is gone, or cannot
+be used, keeps its settings and cannot be checked, and its page says why: that is no failure and opens no incident, but you
+are told of it.
+
+## How a program is run
 
 The server runs the program anew for each request, with one word as its argument, and reads one JSON object from its
 standard output. It ends with the exit code 0.
@@ -182,6 +189,77 @@ comes by the standard input, since other users of the machine may read the argum
 way to what you start.
 
 The database keeps it as it is, as it keeps the password of the mail server.
+
+## A module in WebAssembly
+
+A module computes in a memory of its own and reaches nothing else: no file, no environment, no clock and no random
+numbers. Its one way out is to ask the server for a request over HTTP, a connection over TCP or the addresses of a name.
+The server makes the connections as it makes its own: only to the addresses that `ANTILIA_ALLOWED_NETWORKS` allows. So
+one that somebody else wrote can do less harm than a program. It still gets the settings of its monitors, their secrets
+with them, and can send them to any address that is allowed.
+
+### Writing one in Rust
+
+[examples/wasm-plugin](../examples/wasm-plugin) is a whole one. It asks a service for a report as `{"status": "ok"}`, and is
+up when the report says so. To begin yours, copy that folder and change the name in its `Cargo.toml`:
+
+- `src/antilia.rs` is what every plugin needs. Leave it as it is.
+- `src/lib.rs` is the plugin, two functions. `describe` gives the JSON told in [Describing itself](#describing-itself).
+  `check` gets what is told in [Checking](#checking), and gives one of the three answers there.
+
+This is the heart of a `check`:
+
+```rust,ignore
+let request = Request { method: "GET", url: &url, headers: &[("accept", "application/json")], body: "" };
+match antilia::http(&request) {
+    Answer::Came(answer) if answer.status == 200 => json!({"up": true, "millis": answer.millis}),
+    Answer::Came(answer) => json!({"up": false, "reason": "It is not well.", "status": answer.status}),
+    Answer::Failed { error } => json!({"up": false, "reason": error}),
+}
+```
+
+What does not speak HTTP is asked over a connection, which is read and written as any other in Rust. `true` would have it
+secure from its beginning, as on the ports 465 and 993; there is no STARTTLS, which begins without:
+
+```rust,ignore
+let mut connection = Connection::to("mx.example.com", 25, false)?;
+let mut greeting = [0; 3];
+connection.read_exact(&mut greeting)?;
+```
+
+[examples/wasm-mail-server](../examples/wasm-mail-server) is a whole one, which looks whether a mail server greets.
+`antilia::resolve` gives the addresses of a name, private ones too. They are to be looked at: connect by the name.
+
+Build it, and put it into the folder:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --release --locked --target wasm32-unknown-unknown
+sudo install -o root -g root -m 644 target/wasm32-unknown-unknown/release/health_report.wasm \
+  /usr/local/lib/antilia-status/plugins/
+```
+
+### What to keep to
+
+- **Requests**: no redirect is followed; the answer says where it leads. An address that is not allowed, or a server
+  that does not answer, comes back as an `error` in plain words, which is a good reason to give. A check has the first
+  256 KiB of the body of each answer.
+- **Connections** carry bytes, 1 MiB in one check, read and written together. One read gives 64 KiB at most, and 0 bytes at
+  the end. The server closes them when the check ends. One that waits for a server that says nothing is ended by the time
+  limit, which is a failure.
+- **10 in one check**, requests, connections and names together.
+- **Time**: the module has no clock. `millis` of an answer says how long its request took.
+- **Nothing is kept** from one check to the next.
+- **The log**: `antilia::log` writes a line to the log of the server, and a panic writes there what it was. The last 4 KiB
+  of a check go there, the secrets taken out as told [above](#secrets), in one line of the server's own. A single line
+  longer than that is left out. The pages say only that the plugin failed.
+- **Limits**: 16 MiB of memory, 4 MiB for the file, 64 KiB for the JSON it writes, and about a second of computing. Beyond
+  them the monitor cannot be checked.
+- **Other crates** work as long as they need no system: no files, threads, sockets, clock or random numbers. A module that
+  imports anything but the server's functions is refused.
+
+For another language, [the design](plugins-design.md#what-a-module-exports-and-imports) has what a module exports and
+imports, and which languages can make one.
 
 ## A plugin that is compiled in
 

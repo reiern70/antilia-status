@@ -12,6 +12,8 @@
 struct Guide;
 
 pub mod confine;
+pub mod folder;
+mod last_words;
 pub mod program;
 pub mod protocol;
 pub mod settings;
@@ -37,7 +39,7 @@ use crate::checks::reach::{self, Policy};
 use crate::checks::{CheckResult, dns, tcp};
 use crate::figures::DAY;
 use crate::monitor::Monitor;
-use crate::plugins::program::Programs;
+use crate::plugins::folder::Folder;
 use crate::plugins::settings::{Setting, Settings};
 
 /// One kind of thing to monitor.
@@ -145,6 +147,19 @@ impl<'a> Net<'a> {
         self.policy.connect(host, port, limit).await
     }
 
+    /// The same, over TLS if it is to be `secure`: see [`http::open`].
+    #[cfg(feature = "wasm")]
+    pub(crate) async fn open(
+        &self,
+        host: &Host,
+        port: u16,
+        secure: bool,
+        limit: Duration,
+    ) -> Result<http::Opened, http::Failure> {
+        let secure = secure.then(|| (self.tls, Vec::new()));
+        http::open(self.policy, secure, host, port, limit).await
+    }
+
     /// Sends `request` to `url` and follows no redirect: see [`http::exchange`].
     pub(crate) async fn request(
         &self,
@@ -217,7 +232,7 @@ impl Plugin for Report {
 #[derive(Clone)]
 pub struct Plugins {
     compiled_in: Arc<[Arc<dyn Plugin>]>,
-    programs: Arc<Programs>,
+    folder: Arc<Folder>,
 }
 
 impl Default for Plugins {
@@ -258,28 +273,28 @@ impl Plugins {
         }
         Self {
             compiled_in: plugins.into(),
-            programs: Arc::default(),
+            folder: Arc::default(),
         }
     }
 
-    /// The same, and `programs`.
+    /// The same, and those of `folder`.
     #[must_use]
-    pub fn with_programs(self, programs: Programs) -> Self {
+    pub fn with_folder(self, folder: Folder) -> Self {
         Self {
-            programs: Arc::new(programs),
+            folder: Arc::new(folder),
             ..self
         }
     }
 
-    pub fn programs(&self) -> &Arc<Programs> {
-        &self.programs
+    pub fn folder(&self) -> &Arc<Folder> {
+        &self.folder
     }
 
-    /// Those that can be used now: a program is one once it has described itself.
+    /// Those that can be used now: one of the folder is there once it has described itself.
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Plugin>> {
-        let programs = self.programs.iter();
-        let programs = programs.filter_map(|(_, program)| program.known()?.as_ref().ok());
-        self.compiled_in.iter().chain(programs)
+        let found = self.folder.iter();
+        let found = found.filter_map(|(_, found)| found.known()?.as_ref().ok());
+        self.compiled_in.iter().chain(found)
     }
 
     /// The plugin `id`; `None` when it is not there, as that of a monitor kept from before may not be.
@@ -287,23 +302,23 @@ impl Plugins {
         self.iter().find(|plugin| plugin.about().id == id)
     }
 
-    /// The plugin `id`, waiting for a program to describe itself; or why it cannot be used, in a sentence.
+    /// The plugin `id`, waiting for one of the folder to describe itself; or why it cannot be used, in a sentence.
     pub async fn wait_for(&self, id: &str) -> Result<&Arc<dyn Plugin>, String> {
-        if let Some(program) = self.programs.get(id) {
-            program.describe().await;
+        if let Some(found) = self.folder.get(id) {
+            found.describe().await;
         }
         self.get(id).ok_or_else(|| self.missing(id))
     }
 
     /// Why the plugin `id` cannot be used now, in a sentence.
     pub fn missing(&self, id: &str) -> String {
-        if let Some(program) = self.programs.get(id) {
-            return match program.known() {
+        if let Some(found) = self.folder.get(id) {
+            return match found.known() {
                 Some(Err(why)) => format!("The plugin “{id}” cannot be used: {why}."),
                 _ => format!("The plugin “{id}” has not described itself yet."),
             };
         }
-        match self.programs.missing(id) {
+        match self.folder.missing(id) {
             Some(why) => why.to_owned(),
             None => format!("The plugin “{id}” is not there."),
         }
@@ -356,6 +371,10 @@ mod tests {
         let plugins = Plugins::built_in();
         for plugin in plugins.iter() {
             let about = plugin.about();
+            // Else one of the folder could take its place.
+            for prefix in [folder::PROGRAM, folder::MODULE] {
+                assert!(!about.id.starts_with(prefix), "{}", about.id);
+            }
             let settings: BTreeSet<&str> = about.settings.iter().map(|one| one.id.as_str()).collect();
             assert_eq!(settings.len(), about.settings.len(), "{}", about.id);
             for one in &about.settings {

@@ -147,10 +147,11 @@ take the network away from code that is compiled in, so `clippy.toml` refuses `T
 
 ## Programs in a folder
 
-`ANTILIA_PLUGINS` names the folder; without it there are none. Each executable file directly in it is a plugin, whose id
-is `program-` and the file's name without its extension. The prefix keeps a program from taking the place of a
-compiled-in kind. Two files whose names differ in the extension alone are both refused. So is a file, or a folder, that
-others than its owner may write. No page installs, names or changes one.
+`ANTILIA_PLUGINS` names the folder; without it there are none. Each executable file directly in it, but for
+[modules](#modules-in-webassembly), is a plugin, whose id is `program-` and the file's name without its extension. The
+prefix keeps a program from taking the place of a compiled-in kind. Two files whose names differ in the extension alone
+are both refused. So is a file, or a folder, that others than its owner may write. No page installs, names or changes
+one.
 
 The programs describe themselves beside each other, and the server does not wait for them to answer its pages: a check that
 is due meanwhile waits for the program it needs. One that is refused, is too slow or answers nonsense is named in the log
@@ -188,19 +189,23 @@ On Linux it is kept from the files of the server and from its memory:
 
 [plugins.md](plugins.md#what-it-is-kept-from) says all that to whoever installs one, and `docs/installing.md` has the folder
 belong to root and read-only for the server, with systemd and with Docker. The Docker image has no shell and no
-interpreter: there a plugin is a static binary, or the image is built upon.
+interpreter: there a plugin is a module or a static binary, or the image is built upon.
 
 ## Modules in WebAssembly
 
-The third way, behind the cargo feature `wasm`, which is off unless asked for. A module computes in a memory of its own
-and reaches nothing else: it gets no file, no environment, no clock and no random numbers, on every system alike. Its one
-way out is a function of the server that goes through `Net`, so the block on private addresses holds it. That is the
-difference that remains: a program is kept from the server's files and memory, on Linux, but not from the network nor
-from private addresses. A module too is trusted with the settings of its own monitors, their secrets among them, which it
-can send to any address that `Net` allows.
+The third way. It is the cargo feature `wasm`, which is on unless a build leaves it out with `--no-default-features`;
+such a server refuses the modules of its folder and says so. A module computes in a memory of its own and reaches
+nothing else: it gets no file, no environment, no clock and no random numbers, on every system alike. Its one way out
+are functions of the server that go through `Net`, so the block on private addresses holds it. That is the difference
+that remains: a program is kept from the server's files and memory, on Linux, but not from the network nor from private
+addresses. A module too is trusted with the settings of its own monitors, their secrets among them, which it can send to
+any address that `Net` allows.
 
-`Wasm::load` makes a plugin from the bytes of a module and an id. Which files of the folder it is given, and under which
-ids, is the loader's to say. The loader, TCP, DNS and a way to the log are not there yet.
+The modules lie in the folder of the programs, under the same rules on who may write there and on names, and describe
+themselves beside each other as they do. Each file whose extension is `wasm`, in small or capital letters, is a module and
+its id `wasm-` and its name. The extension decides, and not the mode: some systems run an executable module by an
+interpreter of their own, with rights that nobody meant to give it. The prefix differs from that of the programs, so
+`x.py` and `x.wasm` are two plugins, and nobody has to choose which one hides the other.
 
 ### What a module exports and imports
 
@@ -214,8 +219,11 @@ function that gives JSON gives one `i64`: where it is in the upper 32 bits, and 
 | `describe() -> i64` | once, when it is loaded; it can make no request |
 | `check(at: i32, len: i32) -> i64` | for each check, with what a program reads |
 
-It may import one function, `http` of the module `antilia`, `(at: i32, len: i32) -> i64`. It makes one request, and the
-module waits for it:
+It may import six functions of the module `antilia`. `log(at: i32, len: i32)` writes a line to the log of the server. The
+last 4 KiB of a check are told there, also when its time is over, as the error output of a program is: the secrets taken
+out, and in one line, so that no module writes a line of the log of its own. The example has its panics written so.
+
+`http(at: i32, len: i32) -> i64` makes one request, and the module waits for it:
 
 | | |
 |---|---|
@@ -227,9 +235,32 @@ redirect is followed. The headers that say where a request goes or how it is fra
 `Transfer-Encoding` and `Connection`, are refused, and `User-Agent` is the server's. A body is text both ways: what is
 not UTF-8 in an answer is replaced.
 
-A module that imports anything else is refused when it is loaded, and so is one with a start function. TCP and DNS come
-later as two more functions, `connect` and `resolve`, over what `Net` has for them; so does a function that writes to
-the log, without which a module that panics says only that it did.
+Two more take and give JSON in the same way:
+
+| | Reads | Writes |
+|---|---|---|
+| `connect(at: i32, len: i32) -> i64` | `{"host": "mx.example.com", "port": 25, "tls": false}`, the last if it has it | `{"connection": 0, "millis": 12}`, with `expires_at` if it is secure; or `{"error": …}` |
+| `resolve(at: i32, len: i32) -> i64` | `{"name": "example.com"}` | `{"addresses": ["192.0.2.1", …], "millis": 3}`, or `{"error": …}` |
+
+`connect` goes the same guarded way as every connection of the server: the addresses of the name are judged, and one of
+those is connected to. What `resolve` tells is only told, private addresses too, as the compiled-in check of a name does;
+to connect to one it has to pass the same judgement. `tls` is the TLS of the HTTP client, with the certificates this
+machine trusts and without naming a protocol. It is there from the beginning or not at all: STARTTLS would be one more
+function.
+
+What goes over a connection is bytes and no text, so its two functions have no JSON:
+
+| | |
+|---|---|
+| `read(connection: i32, at: i32, len: i32) -> i64` | writes at most `len` bytes there, once some came |
+| `write(connection: i32, at: i32, len: i32) -> i64` | sends all of these bytes |
+
+Both give how many bytes that were, 0 at the end, and -1 when the connection broke. A connection is a number that means
+something in its own check alone. One that is not there, or a place outside of the memory, ends the check as a panic
+does. There is no function that closes one: all are closed when the check ends, however it ends, and no more than 10 can be
+made.
+
+A module that imports anything else is refused when it is loaded, and so is one with a start function.
 
 Each check has a new instance, which goes with it: nothing is kept from one to the next.
 
@@ -242,13 +273,17 @@ Each check has a new instance, which goes with it: nothing is kept from one to t
 | What one check computes | 1,000,000,000 units of the runtime's fuel, about one for each instruction | cannot be checked |
 | Memory | 16 MiB | cannot be checked |
 | The module | 4 MiB | refused |
+| Time to read it and make it ready | 30 s | refused |
+| What it writes to the log | the last 4 KiB; each line costs fuel by its length | the rest is left out |
 | JSON it writes | 64 KiB | cannot be checked |
-| Requests of one check | 10 | cannot be checked |
+| Requests, connections and names of one check, together | 10 | cannot be checked |
+| Read from connections and written to them in one check, together | 1 MiB | cannot be checked |
+| One read | 64 KiB | the rest stays for the next |
 | Body of an answer | 256 KiB | the rest is not read |
 
 A check runs a slice at a time, and yields to the others after each. So an endless loop holds no thread, and what it may
 compute ends it, mostly before its time limit does. What the pages tell of a module that broke is always one of a few
-sentences; the rest is in the log, which has the runtime's error and nothing that the module wrote.
+sentences; the rest is in the log, which has the runtime's error and what the module wrote there.
 
 ### The runtime
 
@@ -260,8 +295,8 @@ interface is a plain module's, so it would run there too.
 
 What this rules out, for whoever writes a plugin:
 
-- **Rust** works: the example is `examples/wasm-plugin`, whose `src/antilia.rs` is all it needs. The target is
-  `wasm32-unknown-unknown`.
+- **Rust** works: the examples are `examples/wasm-plugin` and `examples/wasm-mail-server`. The first one's
+  `src/antilia.rs` is all it needs. The target is `wasm32-unknown-unknown`.
 - **C** works without its standard library: one was built with clang 23 for `wasm32`, and checked with.
 - The usual builds of **Go**, **Python** and **JavaScript** do not: they import WASI, or what a browser gives, for their
   clock, their files or their start. Neither does any other module that was built for WASI.

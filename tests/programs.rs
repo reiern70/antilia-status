@@ -14,7 +14,7 @@ use antilia_status::monitor::Monitor;
 use antilia_status::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
 use antilia_status::pages::monitors::MonitorsPage;
 use antilia_status::plugins::confine::{Confinement, Kept};
-use antilia_status::plugins::program::Programs;
+use antilia_status::plugins::folder::Folder;
 use antilia_status::plugins::settings::Settings;
 use antilia_status::plugins::{Outcome, Plugins};
 use common::{Site, monitor};
@@ -56,7 +56,7 @@ fn install_check(folder: &Path, name: &str, check: &str) -> PathBuf {
 
 fn checker(folder: &Path) -> Checker {
     Checker {
-        plugins: Plugins::built_in().with_programs(Programs::of(folder)),
+        plugins: Plugins::built_in().with_folder(Folder::of(folder)),
         ..Checker::default()
     }
 }
@@ -297,7 +297,7 @@ async fn what_others_may_change_is_refused() {
     let moved = install_check(elsewhere.path(), "linked.sh", "echo '{\"up\": true}'");
     symlink(&moved, folder.path().join("linked.sh")).unwrap();
 
-    let programs = Programs::of(folder.path());
+    let programs = Folder::of(folder.path());
     let ids: Vec<&str> = programs.iter().map(|(id, _)| id).collect();
     assert_eq!(ids, ["program-linked", "program-twice", "program-writable"]);
     for (id, program) in programs.iter() {
@@ -353,7 +353,7 @@ case "$asked" in
 esac"#,
     );
     let checker = checker(folder.path());
-    let programs = checker.plugins.programs().clone();
+    let programs = checker.plugins.folder().clone();
     assert!(programs.get("program-keyed").unwrap().describe().await.is_ok());
     let mut site = Site::with(checker).await;
     let tester = &mut site.tester;
@@ -594,7 +594,7 @@ async fn a_form_opened_before_the_program_is_there_loses_no_setting() {
     );
     install(folder.path(), "late.sh", &script);
     let checker = checker(folder.path());
-    let programs = checker.plugins.programs().clone();
+    let programs = checker.plugins.folder().clone();
     let program = programs.get("program-late").unwrap();
     let mut site = Site::with(checker.clone()).await;
     let mut late = monitor_of("program-late");
@@ -630,7 +630,7 @@ async fn a_form_whose_program_went_is_not_saved() {
     let folder = folder();
     install_check(folder.path(), "up.sh", "echo '{\"up\": true}'");
     let known = checker(folder.path());
-    let program = known.plugins.programs().get("program-up").unwrap();
+    let program = known.plugins.folder().get("program-up").unwrap();
     assert!(program.describe().await.is_ok());
     let mut site = Site::with(known.clone()).await;
     let mut kept = monitor_of("program-up");

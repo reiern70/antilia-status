@@ -41,14 +41,15 @@ jobs:
       - run: cargo fmt --check
       - run: cargo fmt --check --manifest-path examples/wasm-plugin/Cargo.toml
         if: ${{ !cancelled() }}
+      - run: cargo fmt --check --manifest-path examples/wasm-mail-server/Cargo.toml
+        if: ${{ !cancelled() }}
       # Each of these runs though the one before it failed, so that one run tells all there is to correct.
       - run: cargo clippy --all-targets --locked -- -D warnings
         if: ${{ !cancelled() }}
       - run: cargo test --locked --no-fail-fast
         if: ${{ !cancelled() }}
-      - run: cargo clippy --all-targets --locked --features wasm -- -D warnings
-        if: ${{ !cancelled() }}
-      - run: cargo test --locked --no-fail-fast --features wasm
+      # Without plugins in WebAssembly, which the default has.
+      - run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
         if: ${{ !cancelled() }}
 
   browser:
@@ -87,4 +88,3 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo check --all-targets --locked
-      - run: cargo check --all-targets --locked --features wasm
