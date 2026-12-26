@@ -1,4 +1,20 @@
 <bails:extend layout="public.html">
 <bails:head><title>Sign in · Antilia Status</title></bails:head>
+<form class="card login" bails:id="sign-in">
 <h1>Sign in</h1>
+<ul class="messages" bails:id="messages"></ul>
+<p><label bails:for="name"></label><input type="text" autocomplete="username" autocapitalize="none" spellcheck="false" bails:id="name"></p>
+<p><label bails:for="password"></label><input type="password" autocomplete="current-password" bails:id="password"></p>
+<p><button type="submit" bails:id="send">Sign in</button></p>
+</form>
+<form class="card login" bails:id="setup">
+<h1>Create the administrator</h1>
+<p class="soft">Nobody can sign in yet. The setup code is in the file that the program named in its log when it started.</p>
+<ul class="messages" bails:id="messages"></ul>
+<p><label bails:for="code"></label><input type="text" autocomplete="off" autocapitalize="none" spellcheck="false" bails:id="code"></p>
+<p><label bails:for="name"></label><input type="text" autocomplete="username" autocapitalize="none" spellcheck="false" bails:id="name"></p>
+<p><label bails:for="password"></label><input type="password" autocomplete="new-password" bails:id="password"></p>
+<p><label bails:for="repeat"></label><input type="password" autocomplete="new-password" bails:id="repeat"></p>
+<p><button type="submit" bails:id="send">Create and sign in</button></p>
+</form>
 </bails:extend>

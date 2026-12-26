@@ -11,6 +11,7 @@ pub mod checks;
 pub mod config;
 pub mod figures;
 pub mod incidents;
+pub mod login;
 pub mod maintenance;
 pub mod monitor;
 pub mod pages;
@@ -23,6 +24,7 @@ use bails::{App, AppBuilder, Texts};
 
 use crate::bell::Bell;
 use crate::checks::Checker;
+use crate::login::{Login, Rule, Visit};
 use crate::store::Store;
 
 /// The time now, in milliseconds since the Unix epoch, as the database keeps every time.
@@ -52,6 +54,10 @@ pub fn app(store: Store, bell: Bell, checker: Checker) -> AppBuilder {
         .mount::<pages::alerts::AlertsPage>("/admin/alerts")
         .extension(store)
         .extension(bell)
+        .extension(Login::default())
+        .session::<Visit>()
+        .access_rule(Rule)
+        .sign_in_page::<pages::sign_in::SignInPage>(())
         .extension(checker)
         .texts(texts)
 }
