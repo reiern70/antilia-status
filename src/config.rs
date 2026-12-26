@@ -243,7 +243,7 @@ fn proxies(text: &str) -> Result<Vec<IpAddr>, String> {
             found.push(address);
             continue;
         };
-        let bits = if address.is_ipv4() { 32 } else { 128 };
+        let bits: u32 = if address.is_ipv4() { 32 } else { 128 };
         let free = prefix
             .parse::<u32>()
             .ok()
