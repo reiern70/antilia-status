@@ -35,7 +35,7 @@ pub fn admin_layout<S: 'static>() -> AdminLayout<
     AdminLayout {
         nav_dashboard: PageLink::to::<dashboard::DashboardPage>(|_: &S| ()),
         nav_monitors: PageLink::to::<monitors::MonitorsPage>(|_: &S| ()),
-        nav_incidents: PageLink::to::<incidents::IncidentsPage>(|_: &S| ()),
+        nav_incidents: PageLink::to::<incidents::IncidentsPage>(|_: &S| incidents::IncidentsParams::default()),
         nav_maintenance: PageLink::to::<maintenance::MaintenancePage>(|_: &S| ()),
         nav_alerts: PageLink::to::<alerts::AlertsPage>(|_: &S| ()),
         nav_account: PageLink::to::<account::AccountPage>(|_: &S| ()),
