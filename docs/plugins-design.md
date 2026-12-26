@@ -193,13 +193,13 @@ interpreter: there a plugin is a module or a static binary, or the image is buil
 
 ## Modules in WebAssembly
 
-The third way. It is the cargo feature `wasm`, which is on unless a build leaves it out with `--no-default-features`; such
-a server refuses the modules of its folder and says so. A module computes in a memory of its own
-and reaches nothing else: it gets no file, no environment, no clock and no random numbers, on every system alike. Its one
-way out is a function of the server that goes through `Net`, so the block on private addresses holds it. That is the
-difference that remains: a program is kept from the server's files and memory, on Linux, but not from the network nor
-from private addresses. A module too is trusted with the settings of its own monitors, their secrets among them, which it
-can send to any address that `Net` allows.
+The third way. It is the cargo feature `wasm`, which is on unless a build leaves it out with `--no-default-features`;
+such a server refuses the modules of its folder and says so. A module computes in a memory of its own and reaches
+nothing else: it gets no file, no environment, no clock and no random numbers, on every system alike. Its one way out
+are functions of the server that go through `Net`, so the block on private addresses holds it. That is the difference
+that remains: a program is kept from the server's files and memory, on Linux, but not from the network nor from private
+addresses. A module too is trusted with the settings of its own monitors, their secrets among them, which it can send to
+any address that `Net` allows.
 
 The modules lie in the folder of the programs, under the same rules on who may write there and on names, and describe
 themselves beside each other as they do. Each file whose extension is `wasm`, in small or capital letters, is a module and
@@ -219,7 +219,7 @@ function that gives JSON gives one `i64`: where it is in the upper 32 bits, and 
 | `describe() -> i64` | once, when it is loaded; it can make no request |
 | `check(at: i32, len: i32) -> i64` | for each check, with what a program reads |
 
-It may import two functions of the module `antilia`. `log(at: i32, len: i32)` writes a line to the log of the server. The
+It may import six functions of the module `antilia`. `log(at: i32, len: i32)` writes a line to the log of the server. The
 last 4 KiB of a check are told there, also when its time is over, as the error output of a program is: the secrets taken
 out, and in one line, so that no module writes a line of the log of its own. The example has its panics written so.
 
@@ -235,8 +235,32 @@ redirect is followed. The headers that say where a request goes or how it is fra
 `Transfer-Encoding` and `Connection`, are refused, and `User-Agent` is the server's. A body is text both ways: what is
 not UTF-8 in an answer is replaced.
 
-A module that imports anything else is refused when it is loaded, and so is one with a start function. TCP and DNS are
-not there: they would be two more functions, `connect` and `resolve`, over what `Net` has for them.
+Two more take and give JSON in the same way:
+
+| | Reads | Writes |
+|---|---|---|
+| `connect(at: i32, len: i32) -> i64` | `{"host": "mx.example.com", "port": 25, "tls": false}`, the last if it has it | `{"connection": 0, "millis": 12}`, with `expires_at` if it is secure; or `{"error": …}` |
+| `resolve(at: i32, len: i32) -> i64` | `{"name": "example.com"}` | `{"addresses": ["192.0.2.1", …], "millis": 3}`, or `{"error": …}` |
+
+`connect` goes the same guarded way as every connection of the server: the addresses of the name are judged, and one of
+those is connected to. What `resolve` tells is only told, private addresses too, as the compiled-in check of a name does;
+to connect to one it has to pass the same judgement. `tls` is the TLS of the HTTP client, with the certificates this
+machine trusts and without naming a protocol. It is there from the beginning or not at all: STARTTLS would be one more
+function.
+
+What goes over a connection is bytes and no text, so its two functions have no JSON:
+
+| | |
+|---|---|
+| `read(connection: i32, at: i32, len: i32) -> i64` | writes at most `len` bytes there, once some came |
+| `write(connection: i32, at: i32, len: i32) -> i64` | sends all of these bytes |
+
+Both give how many bytes that were, 0 at the end, and -1 when the connection broke. A connection is a number that means
+something in its own check alone. One that is not there, or a place outside of the memory, ends the check as a panic
+does. There is no function that closes one: all are closed when the check ends, however it ends, and no more than 10 can be
+made.
+
+A module that imports anything else is refused when it is loaded, and so is one with a start function.
 
 Each check has a new instance, which goes with it: nothing is kept from one to the next.
 
@@ -252,7 +276,9 @@ Each check has a new instance, which goes with it: nothing is kept from one to t
 | Time to read it and make it ready | 30 s | refused |
 | What it writes to the log | the last 4 KiB; each line costs fuel by its length | the rest is left out |
 | JSON it writes | 64 KiB | cannot be checked |
-| Requests of one check | 10 | cannot be checked |
+| Requests, connections and names of one check, together | 10 | cannot be checked |
+| Read from connections and written to them in one check, together | 1 MiB | cannot be checked |
+| One read | 64 KiB | the rest stays for the next |
 | Body of an answer | 256 KiB | the rest is not read |
 
 A check runs a slice at a time, and yields to the others after each. So an endless loop holds no thread, and what it may
@@ -269,8 +295,8 @@ interface is a plain module's, so it would run there too.
 
 What this rules out, for whoever writes a plugin:
 
-- **Rust** works: the example is `examples/wasm-plugin`, whose `src/antilia.rs` is all it needs. The target is
-  `wasm32-unknown-unknown`.
+- **Rust** works: the examples are `examples/wasm-plugin` and `examples/wasm-mail-server`. The first one's
+  `src/antilia.rs` is all it needs. The target is `wasm32-unknown-unknown`.
 - **C** works without its standard library: one was built with clang 23 for `wasm32`, and checked with.
 - The usual builds of **Go**, **Python** and **JavaScript** do not: they import WASI, or what a browser gives, for their
   clock, their files or their start. Neither does any other module that was built for WASI.

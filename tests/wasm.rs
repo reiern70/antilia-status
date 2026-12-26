@@ -22,9 +22,12 @@ use common::{Site, monitor};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// Builds the example, in a folder of its own.
-fn example() -> Vec<u8> {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/wasm-plugin/Cargo.toml");
+/// Builds the example in the folder `name`, which makes the file `module`. They share a folder for what they need.
+fn example(name: &str, module: &str) -> Vec<u8> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join(name)
+        .join("Cargo.toml");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm-plugin");
     let built = Command::new(env!("CARGO"))
         .args(["build", "--release", "--locked", "--target", "wasm32-unknown-unknown"])
@@ -38,7 +41,7 @@ fn example() -> Vec<u8> {
         built.success(),
         "the example is built: it needs `rustup target add wasm32-unknown-unknown`"
     );
-    std::fs::read(target.join("wasm32-unknown-unknown/release/health_report.wasm")).unwrap()
+    std::fs::read(target.join("wasm32-unknown-unknown/release").join(module)).unwrap()
 }
 
 /// Answers each request with `body`, and gives its address.
@@ -63,7 +66,9 @@ async fn serve(body: &'static str) -> String {
 
 #[tokio::test]
 async fn the_example_checks_a_report() {
-    let plugin = Wasm::load("wasm-health_report", example()).await.unwrap();
+    let plugin = Wasm::load("wasm-health_report", example("wasm-plugin", "health_report.wasm"))
+        .await
+        .unwrap();
     assert_eq!(plugin.about().name, "Health report");
     let mut monitor = Monitor::new(plugin.about());
     let checker = Checker {
@@ -251,4 +256,60 @@ fn what_a_module_does_not_do_is_told_in_one_line() {
         why.starts_with("it imports") && why.chars().count() <= 500 && !why.contains('\n'),
         "{why}"
     );
+}
+
+/// A mail server that greets with `greeting`, and then waits for the other side to end; its port, and what it was told.
+async fn greets(greeting: &'static [u8]) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let told = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.write_all(greeting).await.unwrap();
+        let mut told = Vec::new();
+        let _ = stream.read_to_end(&mut told).await;
+        told
+    });
+    (port, told)
+}
+
+#[tokio::test]
+async fn the_example_of_a_connection_reads_a_greeting() {
+    let plugin = Wasm::load("wasm-mail_server", example("wasm-mail-server", "mail_server.wasm"))
+        .await
+        .unwrap();
+    let mut monitor = Monitor::new(plugin.about());
+    monitor.timeout_s = 1;
+    monitor.settings.set("host", "127.0.0.1");
+    let checker = Checker {
+        policy: Policy::allowing("127.0.0.0/8").unwrap(),
+        plugins: Plugins::of(vec![Arc::new(plugin)]),
+        ..Checker::default()
+    };
+    for (greeting, reason) in [
+        (&b"220 mx.example ESMTP\r\n"[..], None),
+        (b"554 no\xff\r\n", Some("does not take mail now: \"554 no")),
+        // It says nothing more, not even the end of its line.
+        (b"220", Some("No answer within 1 s.")),
+    ] {
+        let (port, told) = greets(greeting).await;
+        monitor.settings.set("port", i64::from(port));
+        let Outcome::Found(found) = checker.check(&monitor).await else {
+            panic!("it can be checked");
+        };
+        assert_eq!(found.up, reason.is_none(), "{found:?}");
+        assert!(found.reason.unwrap_or_default().contains(reason.unwrap_or_default()));
+        let told = tokio::time::timeout(Duration::from_secs(5), told).await;
+        let told = told.expect("the connection is closed when the check ends").unwrap();
+        assert_eq!(told.is_empty(), greeting == b"220", "{told:?}");
+    }
+
+    // This machine is not a public address.
+    let checker = Checker {
+        policy: Policy::default(),
+        ..checker
+    };
+    let Outcome::Found(refused) = checker.check(&monitor).await else {
+        panic!("it can be checked");
+    };
+    assert!(refused.reason.unwrap().contains("127.0.0.1"));
 }

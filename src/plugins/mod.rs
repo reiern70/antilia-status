@@ -147,6 +147,19 @@ impl<'a> Net<'a> {
         self.policy.connect(host, port, limit).await
     }
 
+    /// The same, over TLS if it is to be `secure`: see [`http::open`].
+    #[cfg(feature = "wasm")]
+    pub(crate) async fn open(
+        &self,
+        host: &Host,
+        port: u16,
+        secure: bool,
+        limit: Duration,
+    ) -> Result<http::Opened, http::Failure> {
+        let secure = secure.then(|| (self.tls, Vec::new()));
+        http::open(self.policy, secure, host, port, limit).await
+    }
+
     /// Sends `request` to `url` and follows no redirect: see [`http::exchange`].
     pub(crate) async fn request(
         &self,

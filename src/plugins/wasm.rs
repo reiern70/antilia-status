@@ -8,6 +8,7 @@
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
+use std::net::IpAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -18,16 +19,19 @@ use hyper::header::{
     CONNECTION, CONTENT_LENGTH, EXPECT, HOST, HeaderName, HeaderValue, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
 };
 use hyper::{Method, Request};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
+use url::Host;
 use wasmi::errors::{ErrorKind, HostError, InstantiationError, MemoryError, TableError};
 use wasmi::{
     Caller, CompilationMode, Config, EnforcedLimits, Engine, Error, Extern, Linker, Memory, Module, Store, StoreLimits,
     StoreLimitsBuilder, TrapCode, TypedFunc, TypedResumableCall, TypedResumableCallHostTrap, Val, WasmResults,
 };
 
-use crate::checks::PLUGIN_FAILED;
-use crate::checks::http::web_address;
+use crate::checks::http::{Failure, Stream, web_address};
+use crate::checks::{PLUGIN_FAILED, dns};
 use crate::plugins::last_words::LastWords;
 use crate::plugins::protocol::{self, Described, Secrets};
 use crate::plugins::settings::Settings;
@@ -60,8 +64,15 @@ const JSON_LIMIT: usize = 64 * 1024;
 /// into [`MEMORY_LIMIT`] with room to read them.
 const BODY_LIMIT: usize = 256 * 1024;
 
-/// The most requests of one check: enough for a login and some pages, too few to load a service.
-const REQUESTS: u32 = 10;
+/// How often one check may reach out, by requests, connections and names together: enough for a login and some pages, too
+/// few to load a service. No more connections can be open at once either.
+const REQUESTS: usize = 10;
+
+/// The most bytes that one check may read from its connections and write to them, together.
+const TRAFFIC_LIMIT: usize = 1024 * 1024;
+
+/// The most bytes of one read, which the server holds besides the module's memory.
+const CHUNK_LIMIT: usize = 64 * 1024;
 
 /// How long a module may take to describe itself, as a program has it.
 const DESCRIBE_LIMIT: Duration = Duration::from_secs(5);
@@ -70,13 +81,13 @@ const DESCRIBE_LIMIT: Duration = Duration::from_secs(5);
 /// with others, and none of the module.
 const READ_LIMIT: Duration = Duration::from_secs(30);
 
-/// What writing to the log takes of [`FUEL`], besides one for each byte, so that a slice stays short.
-const LOG_FUEL: u64 = 1000;
+/// What a call of the server takes of [`FUEL`], so that a slice stays short. What it reads, or writes there or to the
+/// log, takes one more for each byte.
+const CALL_FUEL: u64 = 1000;
 
 /// The functions a module may import, all of the module [`SERVER`].
 const SERVER: &str = "antilia";
-const HTTP: &str = "http";
-const LOG: &str = "log";
+const FUNCTIONS: [&str; 6] = ["http", "connect", "read", "write", "resolve", "log"];
 
 /// A plugin that is a module.
 pub struct Wasm {
@@ -162,6 +173,7 @@ enum Broken {
     Memory,
     Fuel,
     Requests,
+    Traffic,
     /// It wrote something else than it should. This never has what it wrote.
     Unreadable(&'static str),
     /// It stopped itself, or did what a module cannot do.
@@ -175,6 +187,7 @@ impl Broken {
             Self::Memory => "The plugin needs more memory than it may have.",
             Self::Fuel => "The plugin computes for longer than it may.",
             Self::Requests => "The plugin makes more requests than it may.",
+            Self::Traffic => "The plugin reads or writes more than it may.",
             Self::Unreadable(_) => "What the plugin answered cannot be read.",
             Self::Trapped(_) => PLUGIN_FAILED,
         }
@@ -186,7 +199,8 @@ impl fmt::Display for Broken {
         match self {
             Self::Memory => write!(f, "it needs more than {MEMORY_LIMIT} bytes of memory"),
             Self::Fuel => f.write_str("it computed for longer than it may"),
-            Self::Requests => write!(f, "it made more than {REQUESTS} requests"),
+            Self::Requests => write!(f, "it made more than {REQUESTS} requests and connections"),
+            Self::Traffic => write!(f, "it would read and write more than {TRAFFIC_LIMIT} bytes"),
             Self::Unreadable(what) => write!(f, "{what} cannot be read"),
             Self::Trapped(error) => write!(f, "it failed: {error}"),
         }
@@ -237,22 +251,16 @@ impl Code {
             Module::new(&engine, bytes).map_err(|error| format!("it is not a module that can run: {error}"))?;
         if let Some(other) = module
             .imports()
-            .find(|one| one.module() != SERVER || ![HTTP, LOG].contains(&one.name()))
+            .find(|one| one.module() != SERVER || !FUNCTIONS.contains(&one.name()))
         {
             return Err(format!(
-                "it imports {:?} of {:?}, and there are only {HTTP:?} and {LOG:?} of {SERVER:?}",
+                "it imports {:?} of {:?}, and there are only {FUNCTIONS:?} of {SERVER:?}",
                 other.name(),
                 other.module(),
             ));
         }
         let mut linker = Linker::new(&engine);
-        linker
-            // Its error suspends the module, which goes on once the answer is there.
-            .func_wrap(SERVER, HTTP, |at: u32, len: u32| -> Result<u64, Error> {
-                Err(Error::host(Wants(Span { at, len })))
-            })
-            .and_then(|linker| linker.func_wrap(SERVER, LOG, log))
-            .map_err(|error| error.to_string())?;
+        import(&mut linker).map_err(|error| error.to_string())?;
         Ok(Self {
             module,
             linker,
@@ -272,22 +280,17 @@ impl Code {
             let describe = running.describe;
             describe.call_resumable(&mut running.store, ())?
         };
-        let mut requests = 0;
+        // Dropped with this, however the check ends, it closes the connections.
+        let mut reach = way_out.map(Reach::new);
         loop {
             match running.until_it_stops(call).await? {
                 Stopped::Ended(packed) => return running.take(Span::unpacked(packed), "its answer"),
-                Stopped::Wants(span, waiting) => {
-                    let Some(way_out) = way_out else {
+                Stopped::Wants(wanted, waiting) => {
+                    let Some(reach) = &mut reach else {
                         return Err(Broken::Unreadable("a request where none can be made"));
                     };
-                    requests += 1;
-                    if requests > REQUESTS {
-                        return Err(Broken::Requests);
-                    }
-                    let request = running.take(span, "a request")?;
-                    let answer = way_out.ask(&request).await?;
-                    let answer = running.give(&answer).await?;
-                    call = waiting.resume(&mut running.store, &[Val::I64(answer.packed().cast_signed())])?;
+                    let answer = reach.give(wanted, &mut running).await?;
+                    call = waiting.resume(&mut running.store, &[Val::I64(answer)])?;
                 }
             }
         }
@@ -300,12 +303,60 @@ struct Holds {
     words: LastWords,
 }
 
+/// Gives `linker` the functions a module may import, [`FUNCTIONS`].
+fn import(linker: &mut Linker<Holds>) -> Result<(), Error> {
+    // The error suspends the module, which goes on once the answer is there.
+    let wants = |mut caller: Caller<'_, Holds>, wants: Wants| -> Result<i64, Error> {
+        let bytes = match wants {
+            Wants::Read(_, at) | Wants::Write(_, at) => at.len,
+            _ => 0,
+        };
+        charge(&mut caller, CALL_FUEL + u64::from(bytes))?;
+        Err(Error::host(wants))
+    };
+    linker
+        .func_wrap(SERVER, "http", move |caller: Caller<'_, Holds>, at: u32, len: u32| {
+            wants(caller, Wants::Http(Span { at, len }))
+        })?
+        .func_wrap(
+            SERVER,
+            "connect",
+            move |caller: Caller<'_, Holds>, at: u32, len: u32| wants(caller, Wants::Connect(Span { at, len })),
+        )?
+        .func_wrap(
+            SERVER,
+            "resolve",
+            move |caller: Caller<'_, Holds>, at: u32, len: u32| wants(caller, Wants::Resolve(Span { at, len })),
+        )?
+        .func_wrap(
+            SERVER,
+            "read",
+            move |caller: Caller<'_, Holds>, connection: u32, at: u32, len: u32| {
+                wants(caller, Wants::Read(connection, Span { at, len }))
+            },
+        )?
+        .func_wrap(
+            SERVER,
+            "write",
+            move |caller: Caller<'_, Holds>, connection: u32, at: u32, len: u32| {
+                wants(caller, Wants::Write(connection, Span { at, len }))
+            },
+        )?
+        .func_wrap(SERVER, "log", log)?;
+    Ok(())
+}
+
+/// Takes `fuel` from the module that calls the server.
+fn charge(caller: &mut Caller<'_, Holds>, fuel: u64) -> Result<(), Error> {
+    let left = caller.get_fuel()?;
+    caller.set_fuel(left.saturating_sub(fuel))
+}
+
 /// The function by which a module writes a line to the log: the `len` bytes `at` this place of its memory.
 fn log(mut caller: Caller<'_, Holds>, at: u32, len: u32) -> Result<(), Error> {
     let memory = caller.get_export("memory").and_then(Extern::into_memory);
     let memory = memory.ok_or_else(|| Error::new("it has no memory"))?;
-    let fuel = caller.get_fuel()?;
-    caller.set_fuel(fuel.saturating_sub(LOG_FUEL + u64::from(len)))?;
+    charge(&mut caller, CALL_FUEL + u64::from(len))?;
     let (memory, holds) = memory.data_and_store_mut(&mut caller);
     let line = Span { at, len }.of(memory);
     holds
@@ -343,13 +394,21 @@ impl Span {
     }
 }
 
-/// What the imported function fails with: the module wants the request that is written there.
-#[derive(Debug)]
-struct Wants(Span);
+/// What an imported function fails with: what the module wants, for which it is left where it is.
+#[derive(Clone, Copy, Debug)]
+enum Wants {
+    /// The request, the connection or the name that is written there.
+    Http(Span),
+    Connect(Span),
+    Resolve(Span),
+    /// To have what comes over the connection of this number there, or to send what is there.
+    Read(u32, Span),
+    Write(u32, Span),
+}
 
 impl fmt::Display for Wants {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("it wants to make a request")
+        f.write_str("it wants to reach the network")
     }
 }
 
@@ -358,7 +417,7 @@ impl HostError for Wants {}
 /// Why a module does not go on by itself.
 enum Stopped<R> {
     Ended(R),
-    Wants(Span, TypedResumableCallHostTrap<R>),
+    Wants(Wants, TypedResumableCallHostTrap<R>),
 }
 
 /// An instance of a module.
@@ -403,11 +462,11 @@ impl Running {
             match call {
                 TypedResumableCall::Finished(result) => return Ok(Stopped::Ended(result)),
                 TypedResumableCall::HostTrap(waiting) => {
-                    let Some(Wants(span)) = waiting.host_error().downcast_ref() else {
+                    let Some(wants) = waiting.host_error().downcast_ref::<Wants>() else {
                         // One of `log`.
                         return Err(Broken::Trapped(Error::new(waiting.host_error().to_string())));
                     };
-                    return Ok(Stopped::Wants(*span, waiting));
+                    return Ok(Stopped::Wants(*wants, waiting));
                 }
                 TypedResumableCall::OutOfFuel(paused) => {
                     // One instruction that fills or copies much memory may need more than a slice.
@@ -436,6 +495,15 @@ impl Running {
         Ok(Span { at, len })
     }
 
+    /// The bytes at `span`, to read or to write.
+    fn bytes(&mut self, span: Span) -> Result<&mut [u8], Broken> {
+        let memory = self.memory.data_mut(&mut self.store);
+        let at = span.at as usize;
+        let end = at.checked_add(span.len as usize);
+        let bytes = end.and_then(|end| memory.get_mut(at..end));
+        bytes.ok_or_else(|| Broken::Trapped(Error::new("what it reads or writes is not in its memory")))
+    }
+
     /// The text at `span`, which is `what`.
     fn take(&self, span: Span, what: &'static str) -> Result<String, Broken> {
         let unreadable = || Broken::Unreadable(what);
@@ -458,6 +526,22 @@ struct Wanted {
     body: String,
 }
 
+/// A connection that a module wants.
+#[derive(Deserialize)]
+struct WantedConnection {
+    host: String,
+    port: u16,
+    /// Whether it is secure from its beginning.
+    #[serde(default)]
+    tls: bool,
+}
+
+/// A name of which a module wants the addresses.
+#[derive(Deserialize)]
+struct WantedName {
+    name: String,
+}
+
 /// What came of it, as the module reads it.
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -471,6 +555,17 @@ enum Came {
         #[serde(skip_serializing_if = "Option::is_none")]
         expires_at: Option<i64>,
     },
+    Connection {
+        /// Its number, by which it is read and written.
+        connection: usize,
+        millis: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expires_at: Option<i64>,
+    },
+    Addresses {
+        addresses: Vec<IpAddr>,
+        millis: u64,
+    },
     Failure {
         error: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -478,7 +573,142 @@ enum Came {
     },
 }
 
-/// What a module reaches the network by: one request over HTTP, through the [`Net`] every plugin has.
+impl Came {
+    fn failure(error: impl Into<String>) -> Self {
+        Self::Failure {
+            error: error.into(),
+            expires_at: None,
+        }
+    }
+
+    /// A request that got no answer, or could not be made, is for the module to tell.
+    fn failed(failure: Failure) -> Self {
+        Self::Failure {
+            error: failure.reason,
+            expires_at: failure.cert_expires_at.map(seconds),
+        }
+    }
+}
+
+/// How the module of one check reaches the network, and how much it did.
+struct Reach<'a> {
+    way_out: WayOut<'a>,
+    /// How often it reached out: [`REQUESTS`].
+    made: usize,
+    /// How many bytes went over its connections: [`TRAFFIC_LIMIT`].
+    moved: usize,
+    /// By their numbers. They are closed when this is dropped.
+    connections: Vec<Box<dyn Stream>>,
+}
+
+impl<'a> Reach<'a> {
+    fn new(way_out: WayOut<'a>) -> Self {
+        Self {
+            way_out,
+            made: 0,
+            moved: 0,
+            connections: Vec::new(),
+        }
+    }
+
+    /// Does what the module `running` wants, and gives what the function it called gives.
+    async fn give(&mut self, wants: Wants, running: &mut Running) -> Result<i64, Broken> {
+        let (Wants::Http(at) | Wants::Connect(at) | Wants::Resolve(at)) = wants else {
+            return self.exchange(wants, running).await;
+        };
+        self.made += 1;
+        if self.made > REQUESTS {
+            return Err(Broken::Requests);
+        }
+        let json = running.take(at, "a request")?;
+        let came = match wants {
+            Wants::Http(_) => self.way_out.ask(&json).await?,
+            Wants::Connect(_) => self.connect(read(&json)?).await.unwrap_or_else(|failure| failure),
+            _ => self
+                .way_out
+                .resolve(read(&json)?)
+                .await
+                .unwrap_or_else(|failure| failure),
+        };
+        let json = serde_json::to_string(&came).map_err(|_| Broken::Unreadable("an answer"))?;
+        Ok(running.give(&json).await?.packed().cast_signed())
+    }
+
+    async fn connect(&mut self, wanted: WantedConnection) -> Result<Came, Came> {
+        let host = wanted.host.trim();
+        // An address of the sixth version is one with brackets, as in a URL, and without, as `resolve` gives it.
+        let host = match host.parse() {
+            Ok(IpAddr::V4(ip)) => Host::Ipv4(ip),
+            Ok(IpAddr::V6(ip)) => Host::Ipv6(ip),
+            Err(_) => Host::parse(host).map_err(|_| Came::failure("The host cannot be read."))?,
+        };
+        if wanted.port == 0 {
+            return Err(Came::failure("The port must be 1 to 65535."));
+        }
+        let WayOut { net, limit } = self.way_out;
+        let started = Instant::now();
+        let opened = net.open(&host, wanted.port, wanted.tls, limit).await;
+        let opened = opened.map_err(Came::failed)?;
+        self.connections.push(opened.stream);
+        Ok(Came::Connection {
+            connection: self.connections.len() - 1,
+            millis: millis_since(started),
+            expires_at: opened.cert_expires_at.map(seconds),
+        })
+    }
+
+    /// Reads or writes, and gives how many bytes that were: less than 0 when the connection broke, and 0 at its end.
+    async fn exchange(&mut self, wants: Wants, running: &mut Running) -> Result<i64, Broken> {
+        let (Wants::Read(number, at) | Wants::Write(number, at)) = wants else {
+            return Err(Broken::Unreadable("a request"));
+        };
+        let connection = usize::try_from(number).ok().and_then(|at| self.connections.get_mut(at));
+        let connection =
+            connection.ok_or_else(|| Broken::Trapped(Error::new("it uses a connection that it does not have")))?;
+        let bytes = running.bytes(at)?;
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        let left = TRAFFIC_LIMIT - self.moved;
+        let moved = if matches!(wants, Wants::Write(..)) {
+            if bytes.len() > left {
+                return Err(Broken::Traffic);
+            }
+            let bytes = bytes.to_vec();
+            let written = async {
+                connection.write_all(&bytes).await?;
+                connection.flush().await
+            };
+            written.await.map(|()| bytes.len())
+        } else {
+            if left == 0 {
+                return Err(Broken::Traffic);
+            }
+            let mut came = vec![0; bytes.len().min(CHUNK_LIMIT).min(left)];
+            let count = connection.read(&mut came).await;
+            if let Ok(count) = count {
+                bytes[..count].copy_from_slice(&came[..count]);
+            }
+            count
+        };
+        let Ok(moved) = moved else {
+            return Ok(-1);
+        };
+        self.moved += moved;
+        Ok(i64::try_from(moved).unwrap_or(i64::MAX))
+    }
+}
+
+/// What a module wants, from `json`: one that is not as agreed is its fault.
+fn read<T: DeserializeOwned>(json: &str) -> Result<T, Broken> {
+    serde_json::from_str(json).map_err(|_| Broken::Unreadable("a request"))
+}
+
+fn millis_since(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// What a module reaches the network by: the [`Net`] every plugin has.
 #[derive(Clone, Copy)]
 struct WayOut<'a> {
     net: Net<'a>,
@@ -486,34 +716,39 @@ struct WayOut<'a> {
 }
 
 impl WayOut<'_> {
-    /// Makes the request written in `json`, and gives what came of it as JSON. A request that got no answer, or could
-    /// not be made, is for the module to tell; one that is not in the agreed JSON is its fault.
-    async fn ask(self, json: &str) -> Result<String, Broken> {
-        let wanted: Wanted = serde_json::from_str(json).map_err(|_| Broken::Unreadable("a request"))?;
-        let came = self.answer(wanted).await.unwrap_or_else(|failure| failure);
-        serde_json::to_string(&came).map_err(|_| Broken::Unreadable("an answer"))
+    /// Makes the request over HTTP written in `json`, and gives what came of it.
+    async fn ask(self, json: &str) -> Result<Came, Broken> {
+        Ok(self.answer(read(json)?).await.unwrap_or_else(|failure| failure))
+    }
+
+    /// Finds the addresses of a name, which are only told.
+    async fn resolve(self, wanted: WantedName) -> Result<Came, Came> {
+        let name = dns::dns_name(&wanted.name).map_err(|error| Came::failure(error.to_string()))?;
+        let started = Instant::now();
+        let found = self.net.resolve(&name).await;
+        let found = found.map_err(|error| Came::failure(dns::why_not_found(&name, &error)))?;
+        let mut addresses: Vec<IpAddr> = found.iter().map(IpAddr::to_canonical).collect();
+        addresses.sort_unstable();
+        addresses.dedup();
+        Ok(Came::Addresses {
+            addresses,
+            millis: millis_since(started),
+        })
     }
 
     async fn answer(self, wanted: Wanted) -> Result<Came, Came> {
-        let failure = |error: String| Came::Failure {
-            error,
-            expires_at: None,
-        };
-        let url = web_address(&wanted.url).map_err(|error| failure(error.to_string()))?;
-        let request = request(wanted).map_err(failure)?;
+        let url = web_address(&wanted.url).map_err(|error| Came::failure(error.to_string()))?;
+        let request = request(wanted).map_err(Came::failure)?;
 
         let started = Instant::now();
         let asked = self.net.request(&url, request, self.limit).await;
-        let mut answer = asked.map_err(|failure| Came::Failure {
-            error: failure.reason,
-            expires_at: failure.cert_expires_at.map(seconds),
-        })?;
+        let mut answer = asked.map_err(Came::failed)?;
         let mut body = Vec::new();
         while body.len() < BODY_LIMIT {
             let Some(frame) = answer.response.body_mut().frame().await else {
                 break;
             };
-            let frame = frame.map_err(|_| failure("The answer broke off before its end.".into()))?;
+            let frame = frame.map_err(|_| Came::failure("The answer broke off before its end."))?;
             if let Ok(data) = frame.into_data() {
                 body.extend_from_slice(&data[..data.len().min(BODY_LIMIT - body.len())]);
             }
@@ -526,7 +761,7 @@ impl WayOut<'_> {
                 .map(|(name, value)| (name.as_str().to_owned(), text(value.as_bytes())))
                 .collect(),
             body: text(&body),
-            millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            millis: millis_since(started),
             expires_at: answer.cert_expires_at.map(seconds),
         })
     }
@@ -586,13 +821,12 @@ mod tests {
     use std::io::{self, Write};
     use std::sync::{Arc, Mutex};
 
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
     use crate::checks::http::Tls;
     use crate::checks::reach::Policy;
-    use crate::checks::{CheckResult, Checker};
+    use crate::checks::{CheckResult, Checker, tls_provider};
     use crate::monitor::Monitor;
     use crate::plugins::Plugins;
 
@@ -605,6 +839,11 @@ mod tests {
     /// A module whose `check` is `check`, with a page of memory that has the texts above. `allocate` takes a page more
     /// each time, so that the memory moves while the module waits.
     fn module(check: &str) -> Vec<u8> {
+        module_with(check, "{}")
+    }
+
+    /// The same, with `json` at 500.
+    fn module_with(check: &str, json: &str) -> Vec<u8> {
         let data = |at: u32, text: &str| format!("(data (i32.const {at}) {text:?})");
         let texts = [
             data(0, DESCRIBES),
@@ -612,6 +851,7 @@ mod tests {
             data(200, DOWN),
             data(300, ASKS),
             data(400, LINES),
+            data(500, json),
         ]
         .concat();
         let describes = packed(0, DESCRIBES);
@@ -619,6 +859,10 @@ mod tests {
             r#"(module
                 (import "antilia" "http" (func $http (param i32 i32) (result i64)))
                 (import "antilia" "log" (func $log (param i32 i32)))
+                (import "antilia" "connect" (func $connect (param i32 i32) (result i64)))
+                (import "antilia" "resolve" (func $resolve (param i32 i32) (result i64)))
+                (import "antilia" "read" (func $read (param i32 i32 i32) (result i64)))
+                (import "antilia" "write" (func $write (param i32 i32 i32) (result i64)))
                 (memory (export "memory") 1)
                 {texts}
                 (global $runs (mut i32) (i32.const 0))
@@ -745,6 +989,7 @@ mod tests {
             (r#"(module (import "antilia" "file" (func)))"#, r#"it imports "file""#),
             (r#"(module (import "antilia" "http" (func)))"#, "failed"),
             (r#"(module (import "antilia" "log" (func)))"#, "failed"),
+            (r#"(module (import "antilia" "read" (func)))"#, "failed"),
             ("(module (func $start) (start $start))", "not a module that can run"),
             ("(module)", "without a memory"),
             (r#"(module (memory (export "memory") 1))"#, "failed"),
@@ -893,7 +1138,7 @@ mod tests {
             net: Net::new(&policy, &tls),
             limit: Duration::from_secs(5),
         };
-        serde_json::from_str(&way_out.ask(&wanted.to_string()).await.unwrap()).unwrap()
+        serde_json::to_value(way_out.ask(&wanted.to_string()).await.unwrap()).unwrap()
     }
 
     #[tokio::test]
@@ -959,5 +1204,210 @@ mod tests {
             let came = ask(wanted).await;
             assert!(came["error"].is_string(), "{key}: {came}");
         }
+    }
+
+    /// Checks with a module that connects to a server of this test, which `serve` is, and then does `then`, in a second.
+    async fn talk<F: Future<Output = ()> + Send + 'static>(
+        then: &str,
+        serve: impl FnOnce(TcpStream) -> F + Send + 'static,
+    ) -> Outcome {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { serve(listener.accept().await.unwrap().0).await });
+        let json = format!(r#"{{"host": "127.0.0.1", "port": {port}}}"#);
+        let connect = format!("(drop (call $connect (i32.const 500) (i32.const {})))", json.len());
+        let module = module_with(&format!("{connect} {then}"), &json);
+        let (mut checker, monitor) = checker(Wasm::load("test", module).await.unwrap());
+        checker.policy = Policy::allowing("127.0.0.0/8").unwrap();
+        let outcome = checker.check(&monitor).await;
+        timeout(Duration::from_secs(5), server)
+            .await
+            .expect("the connection is closed when the check ends")
+            .unwrap();
+        outcome
+    }
+
+    /// Ends the check, which is up when `good` is not 0.
+    fn up_if(good: &str) -> String {
+        let (up, down) = (packed(100, UP), packed(200, DOWN));
+        format!("(select (i64.const {up}) (i64.const {down}) {good})")
+    }
+
+    /// Reads until the module has closed the connection.
+    async fn until_closed(mut stream: TcpStream) {
+        let mut bytes = vec![0; 4096];
+        while stream.read(&mut bytes).await.is_ok_and(|count| count > 0) {}
+    }
+
+    #[tokio::test]
+    async fn bytes_go_both_ways_as_they_are() {
+        // Sends back what it got, and looks for the end.
+        let then = format!(
+            "(global.set $runs (i32.wrap_i64 (call $read (i32.const 0) (i32.const 5000) (i32.const 100))))
+             (drop (call $write (i32.const 0) (i32.const 5000) (global.get $runs)))
+             {}",
+            up_if("(i64.eqz (call $read (i32.const 0) (i32.const 5000) (i32.const 100)))")
+        );
+        let outcome = talk(&then, async |mut stream: TcpStream| {
+            let sent = [0, 255, 128, b'\n', 0];
+            stream.write_all(&sent).await.unwrap();
+            let mut back = [1; 5];
+            stream.read_exact(&mut back).await.unwrap();
+            assert_eq!(back, sent);
+        })
+        .await;
+        assert!(is_up(&outcome), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_is_a_failure_in_time() {
+        let read = "(drop (call $read (i32.const 0) (i32.const 5000) (i32.const 100))) (unreachable)";
+        let Outcome::Found(found) = talk(read, until_closed).await else {
+            panic!("the time limit is a failure, as for every plugin");
+        };
+        assert_eq!(found.reason.as_deref(), Some("No answer within 1 s."));
+    }
+
+    #[tokio::test]
+    async fn a_broken_connection_is_told_to_the_module() {
+        let then = up_if("(i64.lt_s (call $read (i32.const 0) (i32.const 5000) (i32.const 100)) (i64.const 0))");
+        let outcome = talk(&then, async |stream: TcpStream| {
+            // Closed so, it is reset.
+            stream.set_zero_linger().unwrap();
+        })
+        .await;
+        assert!(is_up(&outcome), "{outcome:?}");
+    }
+
+    async fn sends_without_end(mut stream: TcpStream) {
+        while stream.write_all(&[7; 4096]).await.is_ok() {}
+    }
+
+    #[tokio::test]
+    async fn what_goes_over_the_connections_is_bounded() {
+        // One read gives a chunk at most, though there is room for more: the module has 200 pages.
+        let then = format!(
+            "(drop (memory.grow (i32.const 200))) {}",
+            up_if("(i64.le_u (call $read (i32.const 0) (i32.const 5000) (i32.const 1000000)) (i64.const 65536))")
+        );
+        let outcome = talk(&then, sends_without_end).await;
+        assert!(is_up(&outcome), "{outcome:?}");
+
+        let forever = |call: &str| format!("(loop (drop {call}) (br 0)) (unreachable)");
+        let read = forever("(call $read (i32.const 0) (i32.const 5000) (i32.const 60000))");
+        assert_eq!(talk(&read, sends_without_end).await, cannot(&Broken::Traffic));
+        let write = forever("(call $write (i32.const 0) (i32.const 5000) (i32.const 60000))");
+        assert_eq!(talk(&write, until_closed).await, cannot(&Broken::Traffic));
+        // Nothing moves, but it costs.
+        let nothing = forever("(call $read (i32.const 0) (i32.const 5000) (i32.const 0))");
+        assert!(!is_up(&talk(&nothing, until_closed).await));
+
+        let connect = forever("(call $connect (i32.const 500) (i32.const 2))");
+        let json = r#"{"host": "127.0.0.1", "port": 1}"#;
+        let connect = connect.replace("i32.const 2)", &format!("i32.const {})", json.len()));
+        let plugin = Wasm::load("test", module_with(&connect, json)).await.unwrap();
+        assert_eq!(run(plugin).await, cannot(&Broken::Requests));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_is_not_there_ends_the_check() {
+        let failed = Outcome::CannotCheck(PLUGIN_FAILED.into());
+        for function in ["$read", "$write"] {
+            for (number, at) in [("1", "5000"), ("-1", "5000"), ("0", "-5")] {
+                let then = format!(
+                    "(drop (call {function} (i32.const {number}) (i32.const {at}) (i32.const 100))) (unreachable)"
+                );
+                assert_eq!(talk(&then, until_closed).await, failed, "{then}");
+            }
+            // None was made at all.
+            let call = format!("(drop (call {function} (i32.const 0) (i32.const 0) (i32.const 1))) (unreachable)");
+            assert_eq!(run(load(&call).await).await, failed);
+        }
+    }
+
+    /// What a module gets for a connection to `wanted`, by `policy` and `tls`.
+    async fn connect(policy: &Policy, tls: &Tls, wanted: serde_json::Value) -> serde_json::Value {
+        let mut reach = Reach::new(WayOut {
+            net: Net::new(policy, tls),
+            limit: Duration::from_secs(5),
+        });
+        let came = reach.connect(serde_json::from_value(wanted).unwrap()).await;
+        serde_json::to_value(came.unwrap_or_else(|failure| failure)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_connection_keeps_to_the_allowed_addresses() {
+        let tls = Tls::default();
+        for (host, port, wrong) in [
+            ("127.0.0.1", 25, "127.0.0.1"),
+            ("localhost", 25, "private or reserved"),
+            ("::1", 25, "::1"),
+            ("[::1]", 25, "::1"),
+            ("169.254.169.254", 80, "169.254.169.254"),
+            ("a b", 25, "cannot be read"),
+            ("example.com", 0, "The port"),
+        ] {
+            let wanted = serde_json::json!({"host": host, "port": port});
+            let came = connect(&Policy::default(), &tls, wanted).await;
+            let error = came["error"].as_str().unwrap();
+            assert!(error.contains(wrong), "{host}: {error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_may_be_secure() {
+        let certificate = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(certificate.signing_key.serialize_der().into());
+        let mut config = rustls::ServerConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.cert.der().clone()], key)
+            .unwrap();
+        // It would refuse whoever offers HTTP.
+        config.alpn_protocols = vec![b"imap".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let _ = acceptor.accept(stream).await;
+            }
+        });
+        let policy = Policy::allowing("127.0.0.0/8, ::1").unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        let wanted = serde_json::json!({"host": "localhost", "port": port, "tls": true});
+        let refused = connect(&policy, &Tls::with_roots(roots.clone()), wanted.clone()).await;
+        assert!(refused["error"].is_string(), "{refused}");
+        roots.add(certificate.cert.der().clone()).unwrap();
+        let came = connect(&policy, &Tls::with_roots(roots), wanted).await;
+        assert!(came["connection"] == 0 && came["expires_at"].is_i64(), "{came}");
+    }
+
+    #[tokio::test]
+    async fn the_addresses_of_a_name_are_told() {
+        let (policy, tls) = (Policy::default(), Tls::default());
+        let way_out = WayOut {
+            net: Net::new(&policy, &tls),
+            limit: Duration::from_secs(5),
+        };
+        let resolve = async |name: &str| {
+            let came = way_out.resolve(WantedName { name: name.into() }).await;
+            serde_json::to_value(came.unwrap_or_else(|failure| failure)).unwrap()
+        };
+        // Private ones too: nothing connects to them.
+        let came = resolve("localhost").await;
+        let addresses = came["addresses"].as_array().unwrap();
+        assert!(addresses.iter().any(|ip| ip == "127.0.0.1" || ip == "::1"), "{came}");
+        assert!(resolve("a b").await["error"].is_string());
+        // And by the module.
+        let json = r#"{"name": "localhost"}"#;
+        let check = format!(
+            "(drop (call $resolve (i32.const 500) (i32.const {}))) (i64.const {})",
+            json.len(),
+            packed(100, UP)
+        );
+        let outcome = run(Wasm::load("test", module_with(&check, json)).await.unwrap()).await;
+        assert!(is_up(&outcome), "{outcome:?}");
     }
 }
