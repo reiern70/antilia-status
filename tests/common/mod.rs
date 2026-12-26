@@ -4,7 +4,7 @@
 
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
-use antilia_status::login::Visit;
+use antilia_status::login::{SignedIn, Visit};
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::store::Store;
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
@@ -19,6 +19,7 @@ pub const PASSWORD: &str = "correct horse battery";
 pub struct Site {
     /// A browser on the site, in which an administrator is signed in.
     pub tester: Tester,
+    user: SignedIn,
     pub store: Store,
     pub bell: Bell,
     /// Holds the database, which goes with it.
@@ -41,14 +42,10 @@ impl Site {
         let code = store.new_setup_code().await.unwrap().unwrap();
         let user = store.add_first_user(&code, NAME, &hash).await.unwrap().unwrap();
         let mut tester = Tester::new(app);
-        tester
-            .change_session(|session| {
-                session.renew();
-                session.data::<Visit>().user = Some(user);
-            })
-            .await;
+        sign_in(&mut tester, user.clone()).await;
         Self {
             tester,
+            user,
             store,
             bell,
             folder,
@@ -59,6 +56,22 @@ impl Site {
     pub fn visitor(&self) -> Tester {
         Tester::new(self.tester.app().clone())
     }
+
+    /// Another browser on the site, in which the same administrator is signed in.
+    pub async fn second_browser(&self) -> Tester {
+        let mut tester = self.visitor();
+        sign_in(&mut tester, self.user.clone()).await;
+        tester
+    }
+}
+
+async fn sign_in(tester: &mut Tester, user: SignedIn) {
+    tester
+        .change_session(|session| {
+            session.renew();
+            session.data::<Visit>().user = Some(user);
+        })
+        .await;
 }
 
 /// A new database, in a folder that is deleted when it is dropped.

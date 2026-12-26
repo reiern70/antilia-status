@@ -14,8 +14,8 @@ mod steps;
 mod users;
 mod webhooks;
 
-pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
 pub use channels::{Delivery, Waiting};
+pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
 
 use std::path::Path;
 use std::time::Duration;

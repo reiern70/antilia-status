@@ -53,7 +53,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .build();
     let listener = tokio::net::TcpListener::bind(address).await?;
     let mut tasks = JoinSet::new();
-    tasks.spawn(queue::send_alerts(store.clone(), checker.clone(), bell.clone()));
     tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(queue::send_alerts(
         store.clone(),

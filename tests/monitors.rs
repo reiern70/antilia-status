@@ -202,7 +202,7 @@ async fn a_change_is_not_written_over_another_one() {
         .add_monitor(&monitor("Shop", Kind::Http, "https://shop.example"))
         .await
         .unwrap();
-    let mut other = site.visitor();
+    let mut other = site.second_browser().await;
     other.start::<MonitorFormPage>(change(id)).await;
     site.tester.start::<MonitorFormPage>(change(id)).await;
 
