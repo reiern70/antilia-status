@@ -1,4 +1,66 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Monitor · Antilia Status</title></bails:head>
-<h1>Monitor</h1>
+<div class="one-monitor" bails:id="live">
+<header>
+<h1 bails:id="name">Shop</h1>
+<p class="state" bails:id="state">Up</p>
+<a bails:id="edit">Edit</a>
+</header>
+<p class="soft address" bails:id="address">https://example.com</p>
+<p class="address" bails:id="last">The last check.</p>
+<p class="partial" bails:id="certificate">The certificate expires in 5 days.</p>
+
+<nav aria-label="Period"><ul class="choices">
+<li bails:id="periods"><a href="#" bails:id="choose"><span bails:id="period">24 hours</span></a></li>
+</ul></nav>
+<dl class="numbers">
+<div class="card"><dt class="soft">Uptime</dt><dd bails:id="uptime">100 %</dd></div>
+<div class="card"><dt class="soft">Average response</dt><dd bails:id="average">87 ms</dd></div>
+<div class="card"><dt class="soft">95 % within about</dt><dd bails:id="p95">120 ms</dd></div>
+<div class="card"><dt class="soft">Failed checks</dt><dd bails:id="failed">0 of 1440</dd></div>
+</dl>
+
+<section class="card" aria-labelledby="times-title">
+<h2 id="times-title">Response times</h2>
+<div role="img" bails:id="chart"></div>
+<ul class="legend soft" aria-hidden="true">
+<li><span class="key-line"></span>Average</li>
+<li><span class="key-area"></span>95 % of the answers</li>
+<li><span class="key-up"></span>Good</li>
+<li><span class="key-partial"></span>Some checks failed</li>
+<li><span class="key-down"></span>Most failed</li>
+<li><span class="key-planned"></span>Maintenance</li>
+<li><span class="key-none"></span>Not checked</li>
+</ul>
+</section>
+
+<section class="card" aria-labelledby="incidents-title">
+<h2 id="incidents-title">Incidents</h2>
+<p class="soft" bails:id="no-incidents">There was no incident.</p>
+<ul class="past">
+<li bails:id="incidents"><a bails:id="open"><span bails:id="title">Shop does not answer</span></a>
+<span class="soft" bails:id="when">2026-12-26 14:05 UTC, 5 min</span>
+<span class="reason" bails:id="reason">No answer within 10 s.</span></li>
+</ul>
+</section>
+
+<section class="card" aria-labelledby="results-title">
+<h2 id="results-title">Last results</h2>
+<p class="soft"><a href="#" bails:id="only-failures"><span bails:id="which">Show the failures alone</span></a> <span bails:id="kept">Each result is kept for 7 days.</span></p>
+<p class="soft" bails:id="no-results">There is no result.</p>
+<table bails:id="table">
+<thead><tr><th scope="col">Time</th><th scope="col">Result</th><th scope="col">Response</th><th scope="col">Status</th><th scope="col">Reason</th></tr></thead>
+<tbody>
+<tr bails:id="results">
+<td class="figure" bails:id="time">2026-12-26 14:05 UTC</td>
+<td bails:id="result">Good</td>
+<td class="figure" bails:id="response">87 ms</td>
+<td class="figure" bails:id="status">200</td>
+<td class="reason" bails:id="reason"></td>
+</tr>
+</tbody>
+</table>
+<p><a href="#" bails:id="more">Show more</a></p>
+</section>
+</div>
 </bails:extend>

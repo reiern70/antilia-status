@@ -10,6 +10,7 @@ mod monitors;
 pub mod public;
 mod reports;
 mod results;
+mod steps;
 mod users;
 
 pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
