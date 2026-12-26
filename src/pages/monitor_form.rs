@@ -355,7 +355,7 @@ async fn store_monitor(editing: &mut Editing, cx: &mut EventContext<'_>) -> Resu
         let is_job = monitor.kind == Kind::Report;
         let mut added = monitor.clone();
         if is_job {
-            added.report_key = Some(reports::new_key()?);
+            added.report_key = Some(reports::new_key());
         }
         let id = store.add_monitor(&added).await.map_err(database)?;
         ring(cx);
@@ -420,7 +420,7 @@ fn said(found: &CheckResult) -> String {
 fn renew<'a>(editing: &'a mut Editing, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
     Box::pin(async move {
         let renewed = async {
-            let key = reports::new_key()?;
+            let key = reports::new_key();
             let changed = store(cx.extension())?.change_report_key(editing.monitor.id, &key).await;
             if changed.map_err(database)? {
                 Ok(cx.full_url(&reports::path(&key)))
