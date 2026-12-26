@@ -202,7 +202,10 @@ fn message(server: &MailServer, channel: &Channel, alert: &Alert) -> Result<Mess
     let from = address(&server.from).map_err(|_| "The address the emails come from is not one.".to_owned())?;
     let to = address(&channel.target).map_err(|_| "The channel's address is not an email address.".to_owned())?;
     let envelope = Envelope::new(Some(from.clone()), vec![to.clone()]).map_err(|error| error.to_string())?;
-    let (subject, body) = text(alert);
+    let (subject, mut body) = text(alert);
+    if let Some(link) = &alert.link {
+        body.push_str(&format!("\n{link}\n"));
+    }
     let mut builder = Message::builder()
         .from(Mailbox::new(Some("Antilia Status".into()), from.clone()))
         .to(Mailbox::new(None, to))
@@ -322,6 +325,7 @@ mod tests {
             },
             monitor: Some("Shop".into()),
             test: false,
+            link: Some("https://status.example.com/admin/incidents/7".into()),
         }
     }
 
@@ -371,6 +375,15 @@ mod tests {
                 .1
                 .starts_with("An incident was opened at 2026-12-26 14:05 UTC: The shop")
         );
+    }
+
+    #[test]
+    fn an_email_has_the_link_on_a_line_of_its_own() {
+        let mut alert = alert(IncidentEvent::Opened);
+        let link = "https://status.example.com/admin/incidents/7";
+        assert!(written(&alert).lines().any(|line| line == link));
+        alert.link = None;
+        assert!(!written(&alert).contains("/admin/incidents/"));
     }
 
     #[test]

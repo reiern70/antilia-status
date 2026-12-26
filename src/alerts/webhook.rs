@@ -36,6 +36,7 @@ struct Body<'a> {
     sent_at: String,
     incident: Option<IncidentBody<'a>>,
     monitor: Option<MonitorBody<'a>>,
+    link: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -154,6 +155,7 @@ fn body(alert: &Alert, id: &str, at: i64) -> Result<Vec<u8>, String> {
                 id: incident.monitor_id,
                 name,
             }),
+        link: alert.link.as_deref(),
     };
     serde_json::to_vec(&body).map_err(|_| "The alert could not be written as JSON.".into())
 }
@@ -217,6 +219,7 @@ mod tests {
             },
             monitor: Some("Shop".into()),
             test: false,
+            link: Some("https://status.example.com/admin/incidents/12".into()),
         }
     }
 
@@ -270,6 +273,7 @@ mod tests {
                     "closed_at": time(AT - 1000),
                 },
                 "monitor": { "id": 3, "name": "Shop" },
+                "link": "https://status.example.com/admin/incidents/12",
             })
         );
     }
@@ -289,6 +293,7 @@ mod tests {
     async fn a_test_tells_of_no_incident() {
         let test = Alert {
             test: true,
+            link: None,
             ..alert(IncidentEvent::Opened)
         };
         let (_, body) = sent(&test).await;
@@ -296,6 +301,7 @@ mod tests {
         assert_eq!(body["event"], "test");
         assert_eq!(body["incident"], Value::Null);
         assert_eq!(body["monitor"], Value::Null);
+        assert_eq!(body["link"], Value::Null);
     }
 
     #[test]

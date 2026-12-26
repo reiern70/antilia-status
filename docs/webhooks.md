@@ -21,7 +21,8 @@ A `POST` with a body of JSON in UTF-8:
     "opened_at": "2026-12-26T17:13:54Z",
     "closed_at": "2026-12-26T17:15:23Z"
   },
-  "monitor": { "id": 3, "name": "Shop" }
+  "monitor": { "id": 3, "name": "Shop" },
+  "link": "https://status.example.com/admin/incidents/12"
 }
 ```
 
@@ -36,6 +37,7 @@ A `POST` with a body of JSON in UTF-8:
 | `incident.by_hand` | Whether an administrator opened it, rather than the checks. |
 | `incident.closed_at` | `null` while it is open. |
 | `monitor` | The monitor; `null` in a test, and for an incident of no one monitor. |
+| `link` | The incident's page, which asks an administrator to sign in; `null` in a test. |
 
 Every time is in UTC, as RFC 3339 writes it.
 
