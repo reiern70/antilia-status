@@ -1,6 +1,6 @@
 # How monitors become plugins
 
-A design, written before the code. The guide for whoever writes a plugin comes with the last step.
+Why the plugins are as they are. [plugins.md](plugins.md) is the guide for whoever writes one or installs one.
 
 ## The parts
 
@@ -189,10 +189,3 @@ On Linux it is kept from the files of the server and from its memory:
 [plugins.md](plugins.md#what-it-is-kept-from) says all that to whoever installs one, and `docs/installing.md` has the folder
 belong to root and read-only for the server, with systemd and with Docker. The Docker image has no shell and no
 interpreter: there a plugin is a static binary, or the image is built upon.
-
-## The steps
-
-1. The contract, the four kinds moved to it, "cannot be checked". `Secret` waits, since no present kind has one.
-2. The alert of a monitor that cannot be checked.
-3. Programs from a folder, and `Secret`; then what they are kept from.
-4. The guide, both ways.
