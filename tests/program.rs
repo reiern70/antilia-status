@@ -117,8 +117,9 @@ fn its_plugins_are_looked_for_and_stop_with_it() {
     let folder = tempfile::tempdir().unwrap();
     let plugins = tempfile::tempdir().unwrap();
     std::fs::set_permissions(plugins.path(), Permissions::from_mode(0o755)).unwrap();
-    let id = folder.path().join("id");
-    let script = format!("#!/bin/sh\necho $$ >{}\nsleep 60\n", id.display());
+    // A time that no other process waits for, to find it by.
+    let time = format!("60.3{}", std::process::id());
+    let script = format!("#!/bin/sh\nsleep {time}\n");
     let path = plugins.path().join("slow.sh");
     std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
@@ -129,25 +130,34 @@ fn its_plugins_are_looked_for_and_stop_with_it() {
         .env("ANTILIA_PLUGINS", plugins.path())
         .env("PATH", std::env::var_os("PATH").unwrap());
     let running = Running::start_as(command);
+    let is_there = || {
+        let mut look = Command::new("pgrep");
+        look.args(["-f", &format!("sleep {time}")]).stdout(Stdio::null());
+        look.status().unwrap().success()
+    };
     let began = Instant::now();
-    let mut slow = String::new();
-    while !slow.ends_with('\n') {
+    while !is_there() {
         assert!(began.elapsed() < Duration::from_secs(4), "it is run at the start");
         std::thread::sleep(Duration::from_millis(10));
-        slow = std::fs::read_to_string(&id).unwrap_or_default();
     }
-    let is_there = || {
-        let mut kill = Command::new("kill");
-        kill.args(["-0", slow.trim()]).stderr(Stdio::null());
-        kill.status().unwrap().success()
-    };
-    assert!(is_there());
     assert!(running.stops_within(Duration::from_secs(4)));
     let stopped = Instant::now();
     while is_there() {
         assert!(stopped.elapsed() < Duration::from_secs(2), "it stops with the server");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn its_environment_is_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let running = Running::start(folder.path(), free_address());
+    let id = running.0.id();
+    let environment = std::fs::read(format!("/proc/{id}/environ"));
+    let is_root = Command::new("id").arg("-u").output().unwrap().stdout == b"0\n";
+    assert_eq!(environment.is_ok(), is_root, "nothing is hidden from root");
+    assert!(running.stops_within(Duration::from_secs(4)));
 }
 
 #[test]

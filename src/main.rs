@@ -14,6 +14,7 @@ use antilia_status::checks::Checker;
 use antilia_status::config::{DataFolder, Settings};
 use antilia_status::login;
 use antilia_status::plugins::Plugins;
+use antilia_status::plugins::confine::{Confinement, Kept, hide_this_process, is_root};
 use antilia_status::plugins::program::Programs;
 use antilia_status::scheduler;
 use antilia_status::store::{self, Store};
@@ -86,6 +87,8 @@ fn main() -> ExitCode {
 
 #[tokio::main]
 async fn run() -> Result<(), Box<dyn Error>> {
+    // Before any other process runs that could look.
+    hide_this_process();
     // Heard from the start: the first process of a container is not stopped by a signal it does not listen to.
     let mut interrupted = signal(SignalKind::interrupt())?;
     let mut terminated = signal(SignalKind::terminate())?;
@@ -139,7 +142,13 @@ async fn serve(
 
     let bell = Bell::default();
     let plugins = match &settings.plugins {
-        Some(folder) => Plugins::built_in().with_programs(Programs::of(folder)),
+        Some(folder) => {
+            let programs = Programs::of(folder);
+            if programs.iter().next().is_some() {
+                tell_confinement(programs.confinement(), settings);
+            }
+            Plugins::built_in().with_programs(programs)
+        }
         None => Plugins::built_in(),
     };
     // Dropped with everything else, it stops those that still run.
@@ -205,6 +214,36 @@ async fn serve(
         tracing::warn!("the databases were still in use");
     }
     ended
+}
+
+/// Tells in the log how well the plugins that are programs are kept from what the server keeps for itself.
+fn tell_confinement(confinement: &Confinement, settings: &Settings) {
+    let (data, file) = (settings.data.as_path(), settings.file.as_deref());
+    match confinement.tried() {
+        Ok(Kept::Whole) => {
+            tracing::info!("the plugins that are programs can neither read nor write the files of the server");
+        }
+        Ok(Kept::Partly(why)) => {
+            tracing::warn!("the plugins that are programs are kept from the files of the server only in part. {why}");
+        }
+        Ok(Kept::Not(why)) => {
+            tracing::warn!("nothing keeps the plugins that are programs from the files of the server. {why}");
+            return;
+        }
+        Err(why) => tracing::error!("no plugin that is a program will run: {why}"),
+    }
+    for path in [Some(data), file].into_iter().flatten() {
+        if let Some(allowed) = confinement.does_not_cover(path) {
+            tracing::warn!(
+                "the plugins that are programs can read {}, as they may read all of {}: move it elsewhere",
+                path.display(),
+                allowed.display()
+            );
+        }
+    }
+    if is_root() {
+        tracing::warn!("this server is root, and so are its plugins that are programs: run it as a user of its own");
+    }
 }
 
 /// Has the programs of `plugins` describe themselves, beside each other: neither the pages nor the other monitors wait for

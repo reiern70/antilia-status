@@ -9,15 +9,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use antilia_status::checks::{CheckResult, Checker};
+use antilia_status::checks::{CheckResult, Checker, tls_provider};
 use antilia_status::monitor::Monitor;
 use antilia_status::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
 use antilia_status::pages::monitors::MonitorsPage;
+use antilia_status::plugins::confine::{Confinement, Kept};
 use antilia_status::plugins::program::Programs;
 use antilia_status::plugins::settings::Settings;
 use antilia_status::plugins::{Outcome, Plugins};
 use common::{Site, monitor};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// The description of the scripts here: a text that leads, and a secret.
 const DESCRIBED: &str = r#"{"protocol": 1, "name": "Script", "address": "at {place}", "settings": [
@@ -74,18 +76,18 @@ fn cannot(why: &str) -> Outcome {
     Outcome::CannotCheck(why.into())
 }
 
-/// Whether the process that wrote its number into the file at `path` is gone, or is so soon.
-async fn is_gone(path: &Path) -> bool {
+/// The processes whose command line has `text`.
+fn processes_with(text: &str) -> Vec<String> {
+    let found = Command::new("pgrep").args(["-f", "--", text]).output().unwrap();
+    let found = String::from_utf8(found.stdout).unwrap();
+    found.lines().map(str::to_owned).collect()
+}
+
+/// Whether there is no process with `text` in its command line, now or soon.
+async fn are_gone(text: &str) -> bool {
     let began = Instant::now();
     while began.elapsed() < Duration::from_secs(5) {
-        let id = fs::read_to_string(path).unwrap_or_default();
-        let alive = Command::new("kill")
-            .args(["-0", id.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success();
-        if !id.trim().is_empty() && !alive {
+        if processes_with(text).is_empty() {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -166,32 +168,35 @@ async fn a_program_that_breaks_tells_nothing_of_the_service() {
 #[tokio::test]
 async fn its_time_is_the_monitors_and_its_children_go_with_it() {
     let folder = folder();
-    let written = |name: &str| folder.path().join(name);
-    let (left, slow) = (written("left"), written("slow"));
+    // Times that no other process waits for, to find these by.
+    let of_this = std::process::id();
+    let (left, slow) = (format!("60.1{of_this}"), format!("60.2{of_this}"));
     install_check(
         folder.path(),
         "leaves.sh",
-        &format!("sleep 60 & echo $! >{}\necho '{{\"up\": true}}'", left.display()),
+        &format!("sleep {left} & echo '{{\"up\": true}}'"),
     );
-    install_check(
-        folder.path(),
-        "slow.sh",
-        &format!("sleep 60 & echo $! >{}\nwait", slow.display()),
-    );
+    install_check(folder.path(), "slow.sh", &format!("sleep {slow} & wait"));
     let checker = checker(folder.path());
     // The child holds the output open, which does not keep the check.
     let began = Instant::now();
     assert!(matches!(checked(&checker, "program-leaves").await, Outcome::Found(found) if found.up));
     assert!(began.elapsed() < Duration::from_secs(5));
-    assert!(is_gone(&left).await);
+    assert!(are_gone(&left).await);
 
     let mut slow_one = monitor_of("program-slow");
     slow_one.timeout_s = 1;
-    let Outcome::Found(found) = checker.check(&slow_one).await else {
+    let was_there = async {
+        while processes_with(&slow).is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let (outcome, ()) = tokio::join!(checker.check(&slow_one), was_there);
+    let Outcome::Found(found) = outcome else {
         panic!("a time limit is a failure");
     };
     assert_eq!(found.reason.as_deref(), Some("No answer within 1 s."));
-    assert!(is_gone(&slow).await);
+    assert!(are_gone(&slow).await);
 }
 
 /// Where the open files of the process `id` lead; only those a program it starts gets too, if `inherited`.
@@ -212,18 +217,13 @@ fn open_files(id: &str, inherited: bool) -> Vec<PathBuf> {
 #[tokio::test]
 async fn it_sees_little_of_the_server() {
     let folder = folder();
-    let (seen, id, end) = (
-        folder.path().join("seen"),
-        folder.path().join("id"),
-        folder.path().join("end"),
-    );
+    let end = folder.path().join("end");
     let script = install_check(
         folder.path(),
         "looks.sh",
         &format!(
-            "env >{}; pwd >>{0}; echo $$ >{}\nwhile ! [ -e {} ]; do sleep 0.05; done\necho '{{\"up\": true}}'",
-            seen.display(),
-            id.display(),
+            r#"while ! [ -e {} ]; do sleep 0.05; done
+echo "{{\"up\": false, \"reason\": \"$(pwd) $(env | cut -d= -f1 | tr '\n' ' ')\"}}""#,
             end.display()
         ),
     );
@@ -232,16 +232,24 @@ async fn it_sees_little_of_the_server() {
     let _file = fs::File::open(&script).unwrap();
     let checker = checker(folder.path());
     let looks = async {
-        while !fs::read_to_string(&id).unwrap_or_default().ends_with('\n') {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let ids = async {
+            loop {
+                let ids = processes_with(script.to_str().unwrap());
+                if !ids.is_empty() {
+                    return ids;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let ids = tokio::time::timeout(Duration::from_secs(5), ids)
+            .await
+            .expect("it runs");
         if Path::new("/proc/self/fd").exists() {
-            let id = fs::read_to_string(&id).unwrap();
             let is_database = |path: &PathBuf| path.to_string_lossy().contains("antilia");
             assert!(open_files("self", false).iter().any(is_database));
             // Whoever started this test may have left it some files that are for all.
             let given = open_files("self", true);
-            for open in open_files(id.trim(), false) {
+            for open in open_files(&ids[0], false) {
                 let is_own = open.to_string_lossy().starts_with("pipe:") || open == script;
                 assert!(is_own || given.contains(&open), "{}", open.display());
             }
@@ -249,14 +257,15 @@ async fn it_sees_little_of_the_server() {
         fs::write(&end, "").unwrap();
     };
     let (outcome, ()) = tokio::join!(checked(&checker, "program-looks"), looks);
-    assert!(matches!(outcome, Outcome::Found(found) if found.up));
     drop(site);
+    let Outcome::Found(found) = outcome else {
+        panic!("it answers");
+    };
 
-    let seen = fs::read_to_string(seen).unwrap();
-    let (environment, folder) = seen.trim_end().rsplit_once('\n').unwrap();
+    let reason = found.reason.unwrap();
+    let (folder, environment) = reason.split_once(' ').unwrap();
     assert_eq!(folder, "/");
-    for line in environment.lines() {
-        let name = line.split('=').next().unwrap();
+    for name in environment.split_whitespace() {
         // The last ones are the shell's own.
         let known = [
             "PATH",
@@ -426,6 +435,153 @@ async fn the_example_works() {
         check("/nowhere", 1).await,
         cannot("The folder cannot be looked at: No such file or directory.")
     );
+}
+
+/// Whether this system confines a program; if not, says that `test` is skipped, where the test runner does not hide it.
+/// The continuous integration has a system that does.
+fn is_confined(test: &str) -> bool {
+    let kept = Confinement::of(Path::new("/nowhere")).tried().unwrap();
+    if let Kept::Not(why) = &kept {
+        assert!(std::env::var_os("CI").is_none(), "{why}");
+        writeln!(std::io::stderr(), "SKIPPED, not passed: {test}. {why}").unwrap();
+        return false;
+    }
+    true
+}
+
+#[tokio::test]
+async fn a_program_is_kept_from_the_server() {
+    if !is_confined("a_program_is_kept_from_the_server") {
+        return;
+    }
+    let folder = folder();
+    let data = tempfile::tempdir().unwrap();
+    let database = data.path().join("antilia-status.db");
+    let store = antilia_status::store::Store::open(&database).await.unwrap();
+    // Tells what it could do. The memory is only opened: its first byte is nowhere.
+    let spies = format!(
+        r#"done=
+try() {{ if ( eval "$2" ) >/dev/null 2>&1; then done="$done $1"; fi; }}
+try list 'ls {data}'
+try read 'cat {data}/antilia-status.db'
+try wal 'cat {data}/antilia-status.db-wal'
+try write ': >>{data}/antilia-status.db'
+try beside ': >{data}/beside'
+try link 'ln {data}/antilia-status.db {folder}/stolen'
+try move 'mv {data}/antilia-status.db {data}/moved'
+try own ': >{folder}/new'
+try temporary ': >/tmp/antilia-spy-$$ && rm /tmp/antilia-spy-$$'
+try environment 'cat /proc/'$PPID'/environ'
+try memory ': </proc/'$PPID'/mem'
+try files 'ls /proc/'$PPID'/fd'
+[ -f {data}/moved ] && mv {data}/moved {data}/antilia-status.db
+echo "{{\"up\": false, \"reason\": \"done:$done\"}}""#,
+        data = data.path().display(),
+        folder = folder.path().display(),
+    );
+    let script = install_check(folder.path(), "spies.sh", &spies);
+
+    let Outcome::Found(found) = checked(&checker(folder.path()), "program-spies").await else {
+        panic!("it answers");
+    };
+    assert_eq!(found.reason.as_deref(), Some("done:"));
+
+    // Without it, the same script does all that: it would tell. The memory is up to other settings of the system.
+    let unconfined = Command::new(&script)
+        .arg("check")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let unconfined = String::from_utf8(unconfined.stdout).unwrap();
+    for deed in [
+        "list",
+        "read",
+        "wal",
+        "write",
+        "beside",
+        "link",
+        "move",
+        "own",
+        "temporary",
+        "environment",
+        "files",
+    ] {
+        assert!(unconfined.contains(&format!(" {deed}")), "{deed}: {unconfined}");
+    }
+    drop(store);
+}
+
+#[tokio::test]
+async fn only_the_program_is_confined() {
+    if !is_confined("only_the_program_is_confined") {
+        return;
+    }
+    let folder = folder();
+    install_check(folder.path(), "up.sh", "echo '{\"up\": true}'");
+    let checker = checker(folder.path());
+    for _ in 0..5 {
+        assert!(matches!(checked(&checker, "program-up").await, Outcome::Found(found) if found.up));
+    }
+    // A thread that was confined has this mark. The one that starts a program ends with it.
+    let began = Instant::now();
+    loop {
+        let marked = fs::read_dir("/proc/self/task").unwrap().filter(|task| {
+            let status = fs::read_to_string(task.as_ref().unwrap().path().join("status")).unwrap_or_default();
+            let name = status.lines().next().unwrap_or_default().to_owned();
+            // Those of the tests beside this one may be at work.
+            status.contains("NoNewPrivs:\t1") && !name.ends_with("plugin") && !name.ends_with("confined")
+        });
+        if marked.count() == 0 {
+            break;
+        }
+        assert!(began.elapsed() < Duration::from_secs(5), "a thread stays confined");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_confined_program_reaches_a_server_over_https() {
+    let certificate = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(certificate.signing_key.serialize_der().into());
+    let config = rustls::ServerConfig::builder_with_provider(tls_provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.cert.der().clone()], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            if let Ok(mut stream) = acceptor.accept(stream).await {
+                let mut head = [0; 1024];
+                let _ = stream.read(&mut head).await;
+                let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi";
+                let _ = stream.write_all(answer).await;
+                let _ = stream.shutdown().await;
+            }
+        }
+    });
+
+    let folder = folder();
+    fs::write(folder.path().join("root.pem"), certificate.cert.pem()).unwrap();
+    // The certificates of the system are read too, where there are some.
+    install_check(
+        folder.path(),
+        "asks.sh",
+        &format!(
+            r#"for roots in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt; do
+if [ -e $roots ] && ! cat $roots >/dev/null; then echo '{{"cannot_check": "no roots"}}'; exit; fi
+done
+if said=$(curl -sS -m 5 --cacert "${{0%/*}}/root.pem" https://localhost:{port}/ 2>&1); then
+echo "{{\"up\": true, \"status\": 200}}"; else echo "{{\"up\": false, \"reason\": \"$said\"}}"; fi"#
+        ),
+    );
+    let Outcome::Found(found) = checked(&checker(folder.path()), "program-asks").await else {
+        panic!("it answers");
+    };
+    assert!(found.up, "{found:?}");
 }
 
 #[tokio::test]

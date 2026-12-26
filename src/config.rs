@@ -60,6 +60,8 @@ pub struct Settings {
     pub policy: Policy,
     /// The folder of the plugins that are programs; without it there are none.
     pub plugins: Option<PathBuf>,
+    /// The file the settings were read from, besides the environment.
+    pub file: Option<PathBuf>,
     /// What is logged, as `tracing_subscriber`'s `EnvFilter` reads it.
     pub log: String,
     /// The variables that look like settings and are none.
@@ -85,13 +87,18 @@ impl Settings {
                 given.insert(name.to_owned(), value.trim().to_owned());
             }
         }
-        if let Some(path) = given.remove(CONFIG) {
-            let text = read_file(Path::new(&path)).map_err(|error| format!("{CONFIG}: {path}: {error}"))?;
-            for (name, value) in lines(&text).map_err(|error| format!("{CONFIG}: {path}, {error}"))? {
+        let file = given.remove(CONFIG).map(PathBuf::from);
+        if let Some(path) = &file {
+            let shown = path.display();
+            let text = read_file(path).map_err(|error| format!("{CONFIG}: {shown}: {error}"))?;
+            for (name, value) in lines(&text).map_err(|error| format!("{CONFIG}: {shown}, {error}"))? {
                 given.entry(name).or_insert(value);
             }
         }
-        Self::from_values(&given, unknown)
+        Ok(Self {
+            file,
+            ..Self::from_values(&given, unknown)?
+        })
     }
 
     fn from_values(given: &BTreeMap<String, String>, unknown: Vec<String>) -> Result<Self, String> {
@@ -130,6 +137,7 @@ impl Settings {
             proxies,
             policy: Policy::allowing(get(ALLOWED_NETWORKS).unwrap_or_default())
                 .map_err(|error| format!("{ALLOWED_NETWORKS}: {error}"))?,
+            file: None,
             plugins: get(PLUGINS).map(PathBuf::from),
             log: get(LOG).unwrap_or("info").to_owned(),
             unknown,
@@ -162,6 +170,7 @@ impl fmt::Debug for Settings {
             .field("public_url", &self.public_url.as_str())
             .field("proxies", &self.proxies)
             .field("policy", &self.policy)
+            .field("file", &self.file)
             .field("plugins", &self.plugins)
             .field("log", &self.log)
             .field("unknown", &self.unknown)

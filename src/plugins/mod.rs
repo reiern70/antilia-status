@@ -6,6 +6,7 @@
 //!
 //! To compile one in, write it as [`checks::tcp`](crate::checks::tcp) is, and name it in [`Plugins::built_in`].
 
+pub mod confine;
 pub mod program;
 pub mod protocol;
 pub mod settings;
