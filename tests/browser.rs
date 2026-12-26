@@ -98,7 +98,7 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     tab.click(&by_path("form:public")).await;
     tab.click(&by_path("form:save")).await;
     tab.wait_for_page("/admin/monitors", "Monitors").await;
-    tab.wait_for_text(&by_path("messages"), "Shop was added.").await;
+    tab.wait_for_text(&by_path("notifications"), "Shop was added.").await;
 
     // The dashboard shows it and its first check by itself.
     dashboard.wait_for_text(&by_path("board:list"), "Shop").await;
@@ -111,9 +111,10 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     let rows = by_path("list:some:table");
     tab.click(&format!("{rows} [data-dt-action=pause]")).await;
     tab.wait_for_text(&rows, "Paused").await;
-    tab.wait_for_text(&by_path("messages"), "Shop is paused.").await;
+    tab.wait_for_text(&by_path("notifications"), "Shop is paused.").await;
     tab.click(&format!("{rows} [data-dt-action=resume]")).await;
-    tab.wait_for_text(&by_path("messages"), "Shop is checked again.").await;
+    tab.wait_for_text(&by_path("notifications"), "Shop is checked again.")
+        .await;
     tab.wait_for_text(&rows, "Up").await;
     assert!(tab.eval::<bool>("window.sameDocument === true").await);
     tab.assert_fits().await;
@@ -123,10 +124,39 @@ async fn from_the_setup_to_the_public_page(window: Window) {
     tab.fill(&by_path("form:title"), "New disks").await;
     tab.choose(&by_path("form:starts"), &soon("02:00")).await;
     tab.choose(&by_path("form:ends"), &soon("04:00")).await;
+    let zone = ".maintenance-zone";
+    tab.click(&format!("{zone} .antilia-chip-remove")).await;
+    tab.fill(&format!("{zone} [role=combobox]"), "new york").await;
+    tab.click("[role=option]").await;
+    tab.wait_for_text(zone, "America/New_York").await;
     tab.click(&format!("{} input", by_path("form:monitors"))).await;
     tab.click(&by_path("form:save")).await;
     tab.wait_for_text(&by_path("list"), "New disks").await;
-    tab.wait_for_text(&by_path("list"), "02:00 – 04:00").await;
+    tab.wait_for_text(&by_path("list"), "02:00 – 04:00 (America/New_York)")
+        .await;
+
+    // On a phone the notification lies over the top of the page, where the title may be.
+    tab.wait_for_text(&by_path("notifications"), "“New disks” was saved.")
+        .await;
+    tab.click(".antilia-notification-close").await;
+    tab.wait_for("document.querySelector('.antilia-notification-close') === null")
+        .await;
+
+    // Another, deleted once the question in the dialog is answered.
+    tab.fill(&by_path("form:title"), "A mistake").await;
+    tab.choose(&by_path("form:starts"), &soon("05:00")).await;
+    tab.choose(&by_path("form:ends"), &soon("06:00")).await;
+    tab.click(&format!("{} input", by_path("form:monitors"))).await;
+    tab.click(&by_path("form:save")).await;
+    tab.wait_for_text(&by_path("notifications"), "“A mistake” was saved.")
+        .await;
+    tab.click(&by_path("list:rows:2:delete")).await;
+    tab.wait_for_text(&by_path("question:dialog"), "Delete “A mistake”?")
+        .await;
+    tab.assert_fits().await;
+    tab.click(&by_path("question:dialog:yes")).await;
+    tab.wait_for_text(&by_path("notifications"), "“A mistake” was deleted.")
+        .await;
 
     // Out, and in again, but not with another password.
     tab.open("/admin/account").await;

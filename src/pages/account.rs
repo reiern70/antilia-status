@@ -1,6 +1,7 @@
 //! The change of the password, and signing out. Issue #16.
 
-use bails::form::{Equal, Length};
+use antilia_widgets::NotifyExt;
+use bails::form::{Equal, Length, Level};
 use bails::sign_in::SignOut;
 use bails::{
     BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, FeedbackPanel, Form, Label, Page,
@@ -109,6 +110,6 @@ async fn change_password(account: &mut Account, cx: &mut EventContext<'_>) -> Re
     attempt.succeeded();
     cx.renew_session();
     cx.session::<Visit>()?.user = Some(user);
-    cx.success("The password is changed.");
+    cx.notify(Level::Success, "The password is changed.");
     Ok(())
 }

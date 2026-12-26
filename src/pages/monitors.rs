@@ -19,7 +19,7 @@ use crate::bell::{CHANGED, Changes};
 use crate::chart;
 use crate::monitor::Kind;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams, span};
-use crate::pages::rows::{notifications, write};
+use crate::pages::rows::{DONE, tell, write};
 use crate::pages::{admin_layout, database, store};
 use crate::state::State;
 use crate::store::Listed;
@@ -198,7 +198,6 @@ impl DataPage for MonitorsPage {
             .navigation(Place::Top);
         Box::new(MonitorsView {
             layout: admin_layout(),
-            messages: notifications(),
             add: PageLink::to::<MonitorFormPage>(|_: &Shown| MonitorFormParams::default()),
             list: Container::new(monitors_view::List {
                 empty: Container::empty().visible_when(none),
@@ -212,6 +211,7 @@ impl DataPage for MonitorsPage {
                     cx.keep_page();
                 }
             })
+            .on_topic(DONE, tell)
             .handle(LIST),
         })
     }

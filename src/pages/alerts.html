@@ -3,10 +3,10 @@
 <h1>Alerts</h1>
 <p class="soft">Who is told when an incident opens and when it closes. A <a bails:id="webhooks">webhook</a> tells another
 program.</p>
-<ul class="messages" bails:id="messages" role="status"></ul>
 
-<section class="card alerts" aria-labelledby="addresses">
-<h2 id="addresses">Email addresses</h2>
+<section class="card alerts" aria-labelledby="addresses-title">
+<h2 id="addresses-title">Email addresses</h2>
+<div bails:id="addresses">
 <p class="soft" bails:id="none">No address yet: nobody gets an email.</p>
 <ul class="rows">
 <li bails:id="emails">
@@ -16,12 +16,13 @@ program.</p>
 <a href="#" bails:id="turn-off">Turn off</a>
 <a href="#" bails:id="turn-on">Turn on</a>
 <a href="#" bails:id="delete">Delete</a>
-<span bails:id="confirm">Delete it? <a href="#" bails:id="yes">Yes</a> <a href="#" bails:id="no">No</a></span>
 </div>
 </li>
 </ul>
+</div>
 <form bails:id="new">
 <h3>Add an address</h3>
+<ul class="bails-feedback" bails:id="messages"></ul>
 <div class="fields">
 <label>Name <input type="text" autocomplete="off" bails:id="name"></label>
 <label>Email <input type="email" autocomplete="off" bails:id="email"></label>
@@ -34,6 +35,7 @@ program.</p>
 <h2 id="mail-server">Mail server</h2>
 <p class="soft" bails:id="missing">There is none yet, so no email can be sent.</p>
 <form bails:id="server">
+<ul class="bails-feedback" bails:id="messages"></ul>
 <div class="fields">
 <label>Server <input type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="mail.example.com" bails:id="host"></label>
 <label>Port <input type="number" bails:id="port"></label>
@@ -60,4 +62,5 @@ program.</p>
 </ul>
 </div>
 </section>
+<div bails:id="question"></div>
 </bails:extend>

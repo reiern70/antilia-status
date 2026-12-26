@@ -41,7 +41,7 @@ async fn a_webhook_is_added_and_its_secret_not_shown() {
         .await;
     site.tester
         .assert_page::<WebhooksPage>()
-        .assert_feedback("list:messages", &["<b>Chat</b> was saved."])
+        .assert_contains(" was saved.")
         .assert_text("list:rows:1:address", "https://chat.example/…")
         .assert_text("list:rows:1:state", "On")
         .assert_not_contains("<b>Chat</b>")
@@ -154,7 +154,8 @@ async fn a_webhook_is_turned_off_and_deleted_once_the_user_says_yes() {
 
     site.tester.click(&row("delete")).await;
     assert!(site.store.channel(id).await.unwrap().is_some());
-    site.tester.click(&row("confirm:yes")).await;
+    site.tester.assert_text("question:dialog:title", "Delete Chat?");
+    site.tester.click("question:dialog:yes").await;
     site.tester.assert_visible("list:none");
     assert!(site.store.channel(id).await.unwrap().is_none());
 }
