@@ -15,7 +15,7 @@ use antilia_status::config::{DataFolder, Settings};
 use antilia_status::login;
 use antilia_status::plugins::Plugins;
 use antilia_status::plugins::confine::{Confinement, Kept, hide_this_process, is_root};
-use antilia_status::plugins::program::Programs;
+use antilia_status::plugins::folder::Folder;
 use antilia_status::scheduler;
 use antilia_status::store::{self, Store};
 use axum::Router;
@@ -143,11 +143,11 @@ async fn serve(
     let bell = Bell::default();
     let plugins = match &settings.plugins {
         Some(folder) => {
-            let programs = Programs::of(folder);
-            if programs.iter().next().is_some() {
-                tell_confinement(programs.confinement(), settings);
+            let folder = Folder::of(folder);
+            if let Some(confinement) = folder.confinement() {
+                tell_confinement(confinement, settings);
             }
-            Plugins::built_in().with_programs(programs)
+            Plugins::built_in().with_folder(folder)
         }
         None => Plugins::built_in(),
     };
@@ -246,18 +246,18 @@ fn tell_confinement(confinement: &Confinement, settings: &Settings) {
     }
 }
 
-/// Has the programs of `plugins` describe themselves, beside each other: neither the pages nor the other monitors wait for
+/// Has those of the folder of `plugins` describe themselves, beside each other: neither the pages nor the other monitors wait for
 /// one that is slow. The log tells what became of each.
 fn describe(plugins: &Plugins, store: &Store) -> JoinSet<()> {
     let mut describing = JoinSet::new();
-    let ids: Vec<String> = plugins.programs().iter().map(|(id, _)| id.to_owned()).collect();
+    let ids: Vec<String> = plugins.folder().iter().map(|(id, _)| id.to_owned()).collect();
     for id in ids {
-        let (programs, store) = (plugins.programs().clone(), store.clone());
+        let (folder, store) = (plugins.folder().clone(), store.clone());
         describing.spawn(async move {
-            let Some(program) = programs.get(&id) else {
+            let Some(found) = folder.get(&id) else {
                 return;
             };
-            match program.describe().await {
+            match found.describe().await {
                 Ok(plugin) => tracing::info!("the plugin “{id}” is there: {}", plugin.about().name),
                 Err(why) => match store.count_monitors_of(&id).await {
                     Ok(count) => {

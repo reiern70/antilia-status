@@ -105,7 +105,7 @@ impl Checker {
             Ok(plugin) => plugin,
             Err(why) => return Outcome::CannotCheck(why),
         };
-        // A program may have been waited for.
+        // A plugin of the folder may have been waited for.
         let checked_at = now();
         let declared = &plugin.about().settings;
         let settings = monitor.settings.as_declared(declared);

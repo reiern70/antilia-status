@@ -58,7 +58,7 @@ pub struct Settings {
     pub proxies: Vec<IpAddr>,
     /// Which addresses the checks may reach.
     pub policy: Policy,
-    /// The folder of the plugins that are programs; without it there are none.
+    /// The folder of the plugins that are not compiled in; without it there are none.
     pub plugins: Option<PathBuf>,
     /// The file the settings were read from, besides the environment.
     pub file: Option<PathBuf>,

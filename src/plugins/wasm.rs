@@ -6,6 +6,9 @@
 //! where it is until the answer is there. Each check has an instance of its own, which goes with it.
 
 use std::fmt;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bails::BoxFuture;
@@ -19,13 +22,14 @@ use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use wasmi::errors::{ErrorKind, HostError, InstantiationError, MemoryError, TableError};
 use wasmi::{
-    CompilationMode, Config, EnforcedLimits, Engine, Error, Linker, Memory, Module, Store, StoreLimits,
+    Caller, CompilationMode, Config, EnforcedLimits, Engine, Error, Extern, Linker, Memory, Module, Store, StoreLimits,
     StoreLimitsBuilder, TrapCode, TypedFunc, TypedResumableCall, TypedResumableCallHostTrap, Val, WasmResults,
 };
 
 use crate::checks::PLUGIN_FAILED;
 use crate::checks::http::web_address;
-use crate::plugins::protocol::{self, Described};
+use crate::plugins::last_words::LastWords;
+use crate::plugins::protocol::{self, Described, Secrets};
 use crate::plugins::settings::Settings;
 use crate::plugins::{About, Asked, Net, Outcome, Plugin};
 
@@ -62,8 +66,17 @@ const REQUESTS: u32 = 10;
 /// How long a module may take to describe itself, as a program has it.
 const DESCRIBE_LIMIT: Duration = Duration::from_secs(5);
 
-/// The one function a module may import: the names of its module and its own.
-const IMPORT: (&str, &str) = ("antilia", "http");
+/// How long the file of a module may take to be read and made ready to run. That is the machine's time, which may be busy
+/// with others, and none of the module.
+const READ_LIMIT: Duration = Duration::from_secs(30);
+
+/// What writing to the log takes of [`FUEL`], besides one for each byte, so that a slice stays short.
+const LOG_FUEL: u64 = 1000;
+
+/// The functions a module may import, all of the module [`SERVER`].
+const SERVER: &str = "antilia";
+const HTTP: &str = "http";
+const LOG: &str = "log";
 
 /// A plugin that is a module.
 pub struct Wasm {
@@ -74,11 +87,32 @@ pub struct Wasm {
 impl Wasm {
     /// Reads the module `bytes` and has it describe itself, as the plugin `id`. The error is for the log.
     pub async fn load(id: &str, bytes: Vec<u8>) -> Result<Self, String> {
+        Self::made(id, || Ok(bytes)).await
+    }
+
+    /// The same, of the file at `path`.
+    pub async fn open(id: &str, path: &Path) -> Result<Self, String> {
+        let path = path.to_owned();
+        let read = move || {
+            let mut bytes = Vec::new();
+            // One byte more tells that it is too large.
+            let most = MODULE_LIMIT as u64 + 1;
+            File::open(path)?.take(most).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        let bytes = move || read().map_err(|error: std::io::Error| error.to_string());
+        Self::made(id, bytes).await
+    }
+
+    async fn made(id: &str, bytes: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static) -> Result<Self, String> {
         // It takes a processor for as long as the module is large.
-        let code = tokio::task::spawn_blocking(move || Code::read(&bytes))
+        let read = tokio::task::spawn_blocking(move || Code::read(&bytes()?));
+        let code = timeout(READ_LIMIT, read)
             .await
+            .map_err(|_| format!("it could not be read within {} s", READ_LIMIT.as_secs()))?
             .map_err(|_| "it cannot be read".to_owned())??;
-        let json = timeout(DESCRIBE_LIMIT, code.run(None, None))
+        let words = LastWords::new(id, Secrets::default());
+        let json = timeout(DESCRIBE_LIMIT, code.run(words, None, None))
             .await
             .map_err(|_| format!("it did not describe itself within {} s", DESCRIBE_LIMIT.as_secs()))?
             .map_err(|broken| broken.to_string())?;
@@ -105,9 +139,11 @@ impl Plugin for Wasm {
                 net: asked.net,
                 limit: asked.limit(),
             };
-            match self.code.run(Some(&protocol::request(&asked)), Some(way_out)).await {
+            let secrets = self.described.secrets(asked.settings);
+            let words = LastWords::new(&self.described.about.id, secrets.clone());
+            let request = protocol::request(&asked);
+            match self.code.run(words, Some(&request), Some(way_out)).await {
                 Ok(json) => {
-                    let secrets = self.described.secrets(asked.settings);
                     let took = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
                     protocol::outcome(json.as_bytes(), &secrets, asked.checked_at, took)
                 }
@@ -176,7 +212,7 @@ impl From<Error> for Broken {
 /// A module that was read, of which each check makes an instance.
 struct Code {
     module: Module,
-    linker: Linker<StoreLimits>,
+    linker: Linker<Holds>,
     /// How much one run may compute: [`FUEL`].
     fuel: u64,
 }
@@ -199,21 +235,23 @@ impl Code {
         let engine = Engine::new(&config);
         let module =
             Module::new(&engine, bytes).map_err(|error| format!("it is not a module that can run: {error}"))?;
-        if let Some(other) = module.imports().find(|one| (one.module(), one.name()) != IMPORT) {
+        if let Some(other) = module
+            .imports()
+            .find(|one| one.module() != SERVER || ![HTTP, LOG].contains(&one.name()))
+        {
             return Err(format!(
-                "it imports {:?} of {:?}, and there is only {:?} of {:?}",
+                "it imports {:?} of {:?}, and there are only {HTTP:?} and {LOG:?} of {SERVER:?}",
                 other.name(),
                 other.module(),
-                IMPORT.1,
-                IMPORT.0
             ));
         }
         let mut linker = Linker::new(&engine);
         linker
             // Its error suspends the module, which goes on once the answer is there.
-            .func_wrap(IMPORT.0, IMPORT.1, |at: u32, len: u32| -> Result<u64, Error> {
+            .func_wrap(SERVER, HTTP, |at: u32, len: u32| -> Result<u64, Error> {
                 Err(Error::host(Wants(Span { at, len })))
             })
+            .and_then(|linker| linker.func_wrap(SERVER, LOG, log))
             .map_err(|error| error.to_string())?;
         Ok(Self {
             module,
@@ -223,9 +261,9 @@ impl Code {
     }
 
     /// Runs `check` with `input`, or `describe` without one, in a new instance, and gives the JSON it wrote. It may make
-    /// requests by `way_out` alone.
-    async fn run(&self, input: Option<&str>, way_out: Option<WayOut<'_>>) -> Result<String, Broken> {
-        let mut running = Running::start(self)?;
+    /// requests by `way_out` alone. What it writes to the log is added to `words`.
+    async fn run(&self, words: LastWords, input: Option<&str>, way_out: Option<WayOut<'_>>) -> Result<String, Broken> {
+        let mut running = Running::start(self, words)?;
         let mut call = if let Some(input) = input {
             let input = running.give(input).await?;
             let check = running.check;
@@ -256,6 +294,27 @@ impl Code {
     }
 }
 
+/// What the server has of an instance besides its memory.
+struct Holds {
+    limits: StoreLimits,
+    words: LastWords,
+}
+
+/// The function by which a module writes a line to the log: the `len` bytes `at` this place of its memory.
+fn log(mut caller: Caller<'_, Holds>, at: u32, len: u32) -> Result<(), Error> {
+    let memory = caller.get_export("memory").and_then(Extern::into_memory);
+    let memory = memory.ok_or_else(|| Error::new("it has no memory"))?;
+    let fuel = caller.get_fuel()?;
+    caller.set_fuel(fuel.saturating_sub(LOG_FUEL + u64::from(len)))?;
+    let (memory, holds) = memory.data_and_store_mut(&mut caller);
+    let line = Span { at, len }.of(memory);
+    holds
+        .words
+        .keep(line.ok_or_else(|| Error::new("what it writes to the log is not in its memory"))?);
+    holds.words.keep(b"\n");
+    Ok(())
+}
+
 /// Bytes in the memory of a module.
 #[derive(Clone, Copy, Debug)]
 struct Span {
@@ -275,6 +334,12 @@ impl Span {
             at: (packed >> 32) as u32,
             len: packed as u32,
         }
+    }
+
+    /// The bytes themselves, unless they are not all within `memory`.
+    fn of(self, memory: &[u8]) -> Option<&[u8]> {
+        let at = self.at as usize;
+        memory.get(at..at.checked_add(self.len as usize)?)
     }
 }
 
@@ -298,7 +363,7 @@ enum Stopped<R> {
 
 /// An instance of a module.
 struct Running {
-    store: Store<StoreLimits>,
+    store: Store<Holds>,
     memory: Memory,
     allocate: TypedFunc<u32, u32>,
     describe: TypedFunc<(), u64>,
@@ -308,7 +373,7 @@ struct Running {
 }
 
 impl Running {
-    fn start(code: &Code) -> Result<Self, Broken> {
+    fn start(code: &Code, words: LastWords) -> Result<Self, Broken> {
         let limits = StoreLimitsBuilder::new()
             .memory_size(MEMORY_LIMIT)
             .table_elements(TABLE_LIMIT)
@@ -316,8 +381,8 @@ impl Running {
             // Else the module is told, and what it does then says less.
             .trap_on_grow_failure(true)
             .build();
-        let mut store = Store::new(code.module.engine(), limits);
-        store.limiter(|limits| limits);
+        let mut store = Store::new(code.module.engine(), Holds { limits, words });
+        store.limiter(|holds| &mut holds.limits);
         store.set_fuel(SLICE)?;
         let instance = code.linker.instantiate_and_start(&mut store, &code.module)?;
         Ok(Self {
@@ -339,7 +404,8 @@ impl Running {
                 TypedResumableCall::Finished(result) => return Ok(Stopped::Ended(result)),
                 TypedResumableCall::HostTrap(waiting) => {
                     let Some(Wants(span)) = waiting.host_error().downcast_ref() else {
-                        return Err(Broken::Unreadable("an error of the server"));
+                        // One of `log`.
+                        return Err(Broken::Trapped(Error::new(waiting.host_error().to_string())));
                     };
                     return Ok(Stopped::Wants(*span, waiting));
                 }
@@ -373,12 +439,10 @@ impl Running {
     /// The text at `span`, which is `what`.
     fn take(&self, span: Span, what: &'static str) -> Result<String, Broken> {
         let unreadable = || Broken::Unreadable(what);
-        let (at, len) = (span.at as usize, span.len as usize);
-        if len > JSON_LIMIT {
+        if span.len as usize > JSON_LIMIT {
             return Err(unreadable());
         }
-        let end = at.checked_add(len).ok_or_else(unreadable)?;
-        let bytes = self.memory.data(&self.store).get(at..end).ok_or_else(unreadable)?;
+        let bytes = span.of(self.memory.data(&self.store)).ok_or_else(unreadable)?;
         String::from_utf8(bytes.to_vec()).map_err(|_| unreadable())
     }
 }
@@ -519,7 +583,8 @@ fn is_ours(name: &HeaderName) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -531,20 +596,29 @@ mod tests {
     use crate::monitor::Monitor;
     use crate::plugins::Plugins;
 
-    const DESCRIBES: &str = r#"{"protocol": 1, "name": "Test"}"#;
+    const DESCRIBES: &str = r#"{"protocol":1,"name":"Test","settings":[{"id":"key","type":"secret","label":"Key"}]}"#;
     const UP: &str = r#"{"up": true, "millis": 1}"#;
     const DOWN: &str = r#"{"up": false, "reason": "It was here before."}"#;
     const ASKS: &str = r#"{"method": "GET", "url": "http://127.0.0.1:1/"}"#;
+    const LINES: &str = "the key hunter2\nERROR a line of its own";
 
     /// A module whose `check` is `check`, with a page of memory that has the texts above. `allocate` takes a page more
     /// each time, so that the memory moves while the module waits.
     fn module(check: &str) -> Vec<u8> {
         let data = |at: u32, text: &str| format!("(data (i32.const {at}) {text:?})");
-        let texts = [data(0, DESCRIBES), data(100, UP), data(200, DOWN), data(300, ASKS)].concat();
+        let texts = [
+            data(0, DESCRIBES),
+            data(100, UP),
+            data(200, DOWN),
+            data(300, ASKS),
+            data(400, LINES),
+        ]
+        .concat();
         let describes = packed(0, DESCRIBES);
         wat::parse_str(format!(
             r#"(module
                 (import "antilia" "http" (func $http (param i32 i32) (result i64)))
+                (import "antilia" "log" (func $log (param i32 i32)))
                 (memory (export "memory") 1)
                 {texts}
                 (global $runs (mut i32) (i32.const 0))
@@ -670,6 +744,7 @@ mod tests {
             ),
             (r#"(module (import "antilia" "file" (func)))"#, r#"it imports "file""#),
             (r#"(module (import "antilia" "http" (func)))"#, "failed"),
+            (r#"(module (import "antilia" "log" (func)))"#, "failed"),
             ("(module (func $start) (start $start))", "not a module that can run"),
             ("(module)", "without a memory"),
             (r#"(module (memory (export "memory") 1))"#, "failed"),
@@ -730,6 +805,85 @@ mod tests {
         );
         let outcome = run(load(&check).await).await;
         assert!(is_up(&outcome), "{outcome:?}");
+    }
+
+    /// The log of this thread, until it is dropped.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<Mutex<Vec<u8>>>);
+
+    impl Logged {
+        fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+            let logged = Self::default();
+            let writer = logged.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish();
+            (logged, tracing::subscriber::set_default(subscriber))
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    impl Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn what_it_writes_goes_to_the_log_alone() {
+        let log = format!("(call $log (i32.const 400) (i32.const {}))", LINES.len());
+        for (rest, outcome) in [
+            // As a panic ends.
+            ("(unreachable)", Some(Outcome::CannotCheck(PLUGIN_FAILED.into()))),
+            // Its time is over.
+            ("(loop (br 0)) (unreachable)", None),
+        ] {
+            let mut plugin = load(&format!("{log} {log} {rest}")).await;
+            plugin.code.fuel = u64::MAX;
+            let (checker, mut monitor) = checker(plugin);
+            monitor.settings.set("key", "hunter2");
+            let (logged, guard) = Logged::start();
+            let found = checker.check(&monitor).await;
+            drop(guard);
+            if let Some(outcome) = outcome {
+                assert_eq!(found, outcome);
+            }
+            assert!(!format!("{found:?}").contains("line of its own"), "{found:?}");
+            let text = logged.text();
+            let told = r#"wrote: "the key …\nERROR a line of its own\nthe key …\nERROR a line of its own""#;
+            assert_eq!(text.matches(told).count(), 1, "{text}");
+            assert!(!text.contains("hunter2"), "{text}");
+            assert!(text.lines().all(|line| line.contains("the plugin “test”")), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn writing_to_the_log_is_bounded() {
+        // All of its memory, again and again: each costs as much as it is long.
+        let mut plugin = load("(loop (call $log (i32.const 0) (i32.const 65536)) (br 0)) (unreachable)").await;
+        plugin.code.fuel = 3 * SLICE;
+        let (logged, guard) = Logged::start();
+        assert_eq!(run(plugin).await, cannot(&Broken::Fuel));
+        // What is not in its memory.
+        let plugin = load("(call $log (i32.const 65536) (i32.const -1)) (unreachable)").await;
+        assert_eq!(run(plugin).await, Outcome::CannotCheck(PLUGIN_FAILED.into()));
+        drop(guard);
+        let text = logged.text();
+        assert!(text.contains("a line of more than 4096 bytes"), "{text}");
+        assert!(
+            text.contains("what it writes to the log is not in its memory"),
+            "{text}"
+        );
+        assert!(text.len() < 2000, "{text}");
     }
 
     /// What a module gets for `wanted` when it may reach this machine.

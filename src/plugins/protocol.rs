@@ -444,7 +444,7 @@ impl Secrets {
     }
 
     /// The same, in one line of a bounded length, for a page and an alert.
-    fn taken_out_of_line(&self, text: &str) -> String {
+    pub fn taken_out_of_line(&self, text: &str) -> String {
         let text = self.taken_out(text);
         let mut line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         line.retain(|c| !c.is_control());
