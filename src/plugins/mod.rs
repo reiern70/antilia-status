@@ -9,6 +9,8 @@
 pub mod program;
 pub mod protocol;
 pub mod settings;
+#[cfg(feature = "wasm")]
+pub mod wasm;
 
 use std::collections::HashSet;
 use std::fmt;
