@@ -12,7 +12,7 @@ use antilia_status::alerts::queue;
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
 use antilia_status::scheduler;
-use antilia_status::store::Store;
+use antilia_status::store::{self, Store};
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     let mut tasks = JoinSet::new();
     tasks.spawn(queue::send_alerts(store.clone(), checker.policy.clone(), bell.clone()));
+    tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(scheduler::check_monitors(store, checker, bell.clone()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
 
