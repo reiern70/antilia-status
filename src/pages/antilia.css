@@ -44,7 +44,7 @@ a { color: var(--sea); }
 
 /* The dashboard. */
 .watched { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
-.watched-row { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 10rem 5rem 8rem; gap: .25rem 1rem; align-items: center; }
+.watched-row { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 10rem 5rem 8rem; gap: .25rem 1rem; align-items: center; }
 .watched-row > .figure { text-align: right; }
 .watched-name { display: grid; overflow-wrap: anywhere; }
 /* Shown when the page's connection stays closed, not while it opens. */
@@ -57,6 +57,68 @@ a { color: var(--sea); }
   .watched-bars { justify-self: end; }
   .watched-row > .figure:not(:last-child) { text-align: left; }
 }
+
+/* The public status page. */
+.status h2 { font-size: 1.125rem; margin: 2rem 0 .75rem; }
+.status h3 { font-size: 1rem; margin: 0; }
+.status ul { list-style: none; margin: 0; padding: 0; }
+.status .overall { font-size: 1.125rem; font-weight: 600; border-left: .375rem solid; }
+.status .rows > li + li { margin-top: .75rem; }
+.status .service { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
+.status h3, .status .notes { overflow-wrap: anywhere; }
+.status .state { font-weight: 600; }
+.status p { margin: 0; }
+.status .notes > li { margin-top: .75rem; padding-left: .75rem; border-left: 2px solid var(--line); }
+.status .notes div > p + p { margin-top: .5rem; }
+.status footer { margin-top: 2.5rem; font-size: .875rem; }
+.days { display: block; width: 100%; height: 2rem; margin: .5rem 0 .25rem; }
+.ends { display: flex; justify-content: space-between; font-size: .875rem; }
+/* The list of the monitors and their form. */
+.button { display: inline-block; padding: .4rem .8rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--card); color: var(--ink); font: inherit; text-decoration: none; cursor: pointer; }
+.button:hover { border-color: var(--sea); }
+.button.main { border-color: var(--sea); background: var(--sea); color: var(--paper); }
+.button.danger { border-color: var(--down); color: var(--down); }
+summary.button { list-style: none; }
+summary.button::-webkit-details-marker { display: none; }
+.bails-feedback { list-style: none; margin: 0; padding: 0; }
+.bails-feedback li { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .25rem solid var(--line); background: var(--card); overflow-wrap: anywhere; }
+.bails-feedback .bails-feedback-success { border-color: var(--up); }
+.bails-feedback .bails-feedback-warning { border-color: var(--partial); }
+.bails-feedback .bails-feedback-error { border-color: var(--down); }
+.monitors-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .75rem; margin-bottom: 1rem; }
+.monitors-tools input, .monitor-form input:not([type="checkbox"]), .monitor-form select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: .375rem; padding: .4rem .6rem; }
+.monitors { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.monitors li { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; gap: .5rem 1rem; align-items: start; }
+.monitors p { margin: 0; }
+.monitors-what, .monitor-call code { overflow-wrap: anywhere; }
+.monitors-what .soft, .monitors-state .soft { display: block; }
+.monitors-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: start; }
+.monitors-actions details[open] { flex-basis: 100%; }
+.monitors-actions details p { padding-top: .5rem; max-width: 20rem; }
+.monitor-kinds { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.monitor-call { max-width: 40rem; margin-bottom: 1rem; }
+.monitor-call h2 { font-size: 1.1rem; margin: 0; }
+.monitor-form { max-width: 40rem; }
+.monitor-form fieldset { margin: 0 0 1rem; min-width: 0; }
+.monitor-form legend { font-weight: 600; padding: 0 .25rem; }
+.monitor-form label { display: block; }
+.monitor-form input:not([type="checkbox"]), .monitor-form select { display: block; width: 100%; margin-top: .25rem; }
+.monitor-form small { color: var(--soft); }
+.monitor-form .bails-invalid { border-color: var(--down); }
+@media (max-width: 45rem) {
+  .monitors li { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Maintenance */
+.maintenance-list { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
+.maintenance-list h2, .maintenance-form h2 { font-size: 1.125rem; line-height: 1.3; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.maintenance-list p { margin: .25rem 0; overflow-wrap: anywhere; }
+.maintenance-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.maintenance-form label { display: block; }
+.maintenance-form input:not([type="checkbox"]), .maintenance-form select { display: block; width: 100%; font: inherit; padding: .4rem; }
+.maintenance-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; }
+.maintenance-monitors { max-height: 16rem; overflow: auto; }
+.maintenance-monitors .bails-choice { display: flex; gap: .5rem; padding: .3rem 0; overflow-wrap: anywhere; }
 
 /* The bars of a list, and the chart of the response times: src/chart.rs. */
 .bars { display: block; max-width: 100%; }
@@ -127,3 +189,47 @@ a { color: var(--sea); }
 .incident-facts dt { color: var(--soft); }
 .incident-facts dd { margin: 0 0 .75rem; }
 .incident-actions, .incident-pages { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0 0 1rem; }
+/* Signing in, and the account. */
+.login { max-width: 24rem; margin: 0 auto; }
+main:not(.public) .login { margin: 1.5rem 0 0; }
+.login h2 { font-size: 1.125rem; line-height: 1.2; margin: 0 0 .5rem; }
+.login label { display: block; font-weight: 600; }
+.login input { width: 100%; padding: .5rem; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--soft); border-radius: .25rem; }
+.login input[aria-invalid="true"] { border-color: var(--down); }
+.login button, .signed-in button { min-height: 2.75rem; padding: .5rem 1rem; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--sea); border-radius: .25rem; }
+.login button { width: 100%; color: var(--card); background: var(--sea); }
+.signed-in button { color: var(--sea); background: none; }
+.login .messages { margin: 0 0 1rem; padding: 0; list-style: none; }
+.login .messages:empty { display: none; }
+.signed-in { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.signed-in > span { overflow-wrap: anywhere; }
+/* Alerts */
+.alerts { margin-bottom: 1rem; }
+.alerts h2 { font-size: 1.15rem; margin: 0 0 .5rem; }
+.alerts h3 { font-size: 1rem; margin: 1rem 0 .5rem; }
+.alerts .rows { list-style: none; margin: 0; padding: 0; }
+.alerts .rows > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1.5rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+.alerts .rows > li > * { min-width: 0; }
+.alerts .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+.alerts .actions a { display: inline-block; padding: .3rem 0; }
+.alerts .long { overflow-wrap: anywhere; }
+.alerts .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem 1rem; }
+.alerts .fields label { display: grid; gap: .2rem; align-content: start; }
+.alerts .fields input, .alerts .fields select { width: 100%; font: inherit; padding: .45rem .55rem; }
+.alerts button { font: inherit; padding: .5rem 1.1rem; }
+
+/* The webhooks. */
+.webhook-list, .webhook-messages { list-style: none; margin: 0; padding: 0; }
+.webhook-list { display: grid; gap: .75rem; }
+.webhook-list p { margin: .25rem 0 0; }
+.webhook-name { display: flex; justify-content: space-between; gap: 1rem; overflow-wrap: anywhere; }
+.webhook-address { overflow-wrap: anywhere; }
+.webhook-actions { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.webhook-actions a { display: inline-block; padding: .5rem 0; }
+.webhook-messages li { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+.webhook-messages .bails-feedback-success { color: var(--up); }
+.webhook-messages .bails-feedback-warning { color: var(--partial); }
+.webhook-messages .bails-feedback-error { color: var(--down); }
+.webhook-form { max-width: 36rem; }
+.webhook-form input { display: block; width: 100%; font: inherit; padding: .5rem; }
+.webhook-form button { font: inherit; padding: .5rem 1rem; }

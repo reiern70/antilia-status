@@ -62,14 +62,14 @@ async fn it_shows_each_monitor_escaped_and_without_the_query_of_its_address() {
 
     site.tester.get("/admin").await;
     site.tester
-        .assert_text("board:totals", "1 up, 1 waiting")
+        .assert_text("board:totals", "1 up, 1 not checked yet")
         .assert_text(&row(shop, "state"), "Up")
         .assert_text(&row(shop, "millis"), "120 ms")
         .assert_text(&row(shop, "uptime"), "100 % in 24 h")
         .assert_text(&row(shop, "address"), "https://shop.example/health?…")
         .assert_attribute(&row(shop, "bars"), "aria-label", "The last check, 0 failed")
         .assert_attribute(&row(shop, "open"), "href", &format!("/admin/monitors/{shop}"))
-        .assert_text(&row(blog, "state"), "Waiting")
+        .assert_text(&row(blog, "state"), "Not checked yet")
         .assert_text(&row(blog, "millis"), "–")
         .assert_text(&row(blog, "uptime"), "–")
         .assert_contains("Shop &lt;b&gt;")

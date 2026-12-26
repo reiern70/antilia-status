@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use antilia_status::alerts::queue;
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
+use antilia_status::login;
 use antilia_status::scheduler;
 use antilia_status::store::{self, Store};
 use axum::Router;
@@ -38,6 +39,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await
         .map_err(|error| format!("the database {} could not be opened: {error}", path.display()))?;
 
+    if let Some(file) = login::offer_setup(&store, &path).await? {
+        tracing::info!(
+            "there is no administrator yet: create one at /sign-in, with the code in {}",
+            file.display()
+        );
+    }
+
     let bell = Bell::default();
     let checker = Checker::default();
     let app = antilia_status::app(store.clone(), bell.clone(), checker.clone())
@@ -45,8 +53,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .build();
     let listener = tokio::net::TcpListener::bind(address).await?;
     let mut tasks = JoinSet::new();
-    tasks.spawn(queue::send_alerts(store.clone(), checker.clone(), bell.clone()));
     tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
+    tasks.spawn(queue::send_alerts(
+        store.clone(),
+        checker.clone(),
+        bell.clone(),
+        format!("http://{address}"),
+    ));
     tasks.spawn(scheduler::check_monitors(store, checker, bell.clone()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
 

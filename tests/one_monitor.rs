@@ -74,7 +74,7 @@ async fn the_page_shows_the_figures_and_the_results_with_their_reasons() {
     site.tester.start::<MonitorPage>(Id { id: monitor.id }).await;
     site.tester
         .assert_text("live:name", "Shop")
-        .assert_text("live:state", "Down")
+        .assert_text("live:state", "Failing")
         .assert_text("live:address", "https://shop.example/health?…")
         .assert_text("live:uptime", "75.00 %")
         .assert_text("live:average", "200 ms")
@@ -172,7 +172,7 @@ async fn an_open_page_shows_a_new_result_of_its_monitor_alone() {
     site.tester.receive().await;
     site.tester
         .assert_updated("live")
-        .assert_text("live:state", "Down")
+        .assert_text("live:state", "Failing")
         .assert_text(
             "live:last",
             &format!(

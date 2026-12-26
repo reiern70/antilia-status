@@ -1,4 +1,33 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Maintenance · Antilia Status</title></bails:head>
 <h1>Maintenance</h1>
+<p class="soft">While a maintenance is on, a failed check of its monitors opens no incident and sends no alert. The public
+page shows it before and during, with the monitors that are public.</p>
+<section bails:id="list" class="maintenance-list" aria-label="Planned maintenances">
+<p bails:id="none">Nothing is planned.</p>
+<article bails:id="rows" class="card">
+<h2 bails:id="title">Backup</h2>
+<p><strong bails:id="state">Next</strong> <span bails:id="when" class="figure">Sun 3 Jan 2027, 02:00 – 04:00 (UTC)</span>
+<span bails:id="repeats" class="soft">each day</span></p>
+<p bails:id="monitors" class="soft">Shop</p>
+<p class="maintenance-actions"><a href="#" bails:id="change">Change</a>
+<a href="#" bails:id="delete">Delete</a>
+<span bails:id="confirm">Delete it? <a href="#" bails:id="yes">Yes</a> <a href="#" bails:id="no">No</a></span></p>
+</article>
+</section>
+<form bails:id="form" class="card maintenance-form">
+<h2 bails:id="heading">Plan a maintenance</h2>
+<ul bails:id="messages" aria-live="polite"></ul>
+<p><label>Title, which your users read <input type="text" bails:id="title" maxlength="100"></label></p>
+<div class="maintenance-times">
+<p><label>Starts <input type="datetime-local" bails:id="starts"></label></p>
+<p><label>Ends <input type="datetime-local" bails:id="ends"></label></p>
+<p><label>Time zone <select bails:id="zone"></select></label></p>
+<p><label>Repeats <select bails:id="repeats"></select></label></p>
+</div>
+<p id="maintenance-monitors">Monitors</p>
+<div bails:id="monitors" class="maintenance-monitors" aria-labelledby="maintenance-monitors"></div>
+<p class="maintenance-actions"><button bails:id="save">Save</button>
+<button bails:id="cancel">Cancel</button></p>
+</form>
 </bails:extend>

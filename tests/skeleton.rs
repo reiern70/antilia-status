@@ -14,8 +14,6 @@ async fn every_page_opens() {
         ("/sign-in", "Sign in"),
         ("/admin", "Dashboard"),
         ("/admin/monitors", "Monitors"),
-        ("/admin/monitors/edit", "Monitor"),
-        ("/admin/monitors/edit?kind=tcp", "Monitor"),
         ("/admin/incidents", "Incidents"),
         ("/admin/maintenance", "Maintenance"),
         ("/admin/alerts", "Alerts"),

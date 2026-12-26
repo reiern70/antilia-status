@@ -18,6 +18,7 @@ use crate::monitor::Kind;
 use crate::now;
 use crate::pages::monitor::MonitorPage;
 use crate::pages::monitors::MonitorsPage;
+use crate::pages::state::State;
 use crate::pages::{Id, admin_layout, database, store};
 use crate::store::{Span, Store, Watched};
 
@@ -44,59 +45,14 @@ struct Row {
 
 type View = Loaded<(), Board>;
 
-/// How a monitor is, in the order the totals tell it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum State {
-    Down,
-    /// It failed, but not yet often enough to open an incident.
-    Failing,
-    /// It failed during planned maintenance.
-    Maintenance,
-    Up,
-    /// Nothing was checked yet.
-    Waiting,
-    Paused,
-}
-
-impl State {
-    fn of(watched: &Watched) -> Self {
-        match (watched.monitor.paused, watched.state.up) {
-            (true, _) => Self::Paused,
-            (_, None) => Self::Waiting,
-            (_, Some(true)) => Self::Up,
-            // Failures are counted outside maintenance alone.
-            (_, Some(false)) if watched.state.failures_in_row == 0 => Self::Maintenance,
-            (_, Some(false)) if watched.state.failures_in_row < watched.monitor.failures_to_open => Self::Failing,
-            (_, Some(false)) => Self::Down,
-        }
-    }
-
-    fn word(self) -> &'static str {
-        match self {
-            Self::Down => "Down",
-            Self::Failing => "Failing",
-            Self::Maintenance => "Maintenance",
-            Self::Up => "Up",
-            Self::Waiting => "Waiting",
-            Self::Paused => "Paused",
-        }
-    }
-
-    /// Its class in `antilia.css`.
-    fn class(self) -> &'static str {
-        match self {
-            Self::Down => "down",
-            Self::Failing => "partial",
-            Self::Maintenance => "planned",
-            Self::Up => "up",
-            Self::Waiting | Self::Paused => "none",
-        }
-    }
-}
-
 impl Row {
+    fn state(&self) -> State {
+        let state = &self.watched.state;
+        State::of(&self.watched.monitor, state.up, state.failures_in_row)
+    }
+
     fn millis(&self) -> String {
-        match (State::of(&self.watched), self.watched.state.millis) {
+        match (self.state(), self.watched.state.millis) {
             (State::Up, Some(millis)) => format!("{millis} ms"),
             _ => "–".into(),
         }
@@ -139,7 +95,7 @@ impl Row {
 fn totals(board: &Board) -> String {
     let mut counts: BTreeMap<State, usize> = BTreeMap::new();
     for row in board.rows.values() {
-        *counts.entry(State::of(&row.watched)).or_default() += 1;
+        *counts.entry(row.state()).or_default() += 1;
     }
     let counts: Vec<String> = counts
         .into_iter()
@@ -207,9 +163,9 @@ impl DataPage for DashboardPage {
                         |page: &View| page.data().order.clone(),
                         |id: i64| Rows {
                             row: Container::new(rows::Row {
-                                state: Label::new(of(id, |row| State::of(&row.watched).word())).append_attribute(
+                                state: Label::new(of(id, |row| row.state().word())).append_attribute(
                                     "class",
-                                    of(id, |row| State::of(&row.watched).class()),
+                                    of(id, |row| row.state().class()),
                                     " ",
                                 ),
                                 open: PageLink::to::<MonitorPage>(move |_: &View| Id { id }).with_children(
@@ -253,41 +209,5 @@ impl DataPage for DashboardPage {
             })
             .handle(BOARD),
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::monitor::Monitor;
-    use crate::store::MonitorState;
-
-    fn watched(up: Option<bool>, failures_in_row: u32) -> Watched {
-        Watched {
-            monitor: Monitor::new(Kind::Http),
-            state: MonitorState {
-                monitor_id: 0,
-                next_check_at: 0,
-                failures_in_row,
-                checked_at: None,
-                up,
-                millis: None,
-                reason: None,
-                cert_expires_at: None,
-                reported_at: None,
-            },
-        }
-    }
-
-    #[test]
-    fn a_monitor_is_down_after_the_failures_that_open_an_incident() {
-        assert_eq!(State::of(&watched(None, 0)), State::Waiting);
-        assert_eq!(State::of(&watched(Some(true), 0)), State::Up);
-        assert_eq!(State::of(&watched(Some(false), 0)), State::Maintenance);
-        assert_eq!(State::of(&watched(Some(false), 2)), State::Failing);
-        assert_eq!(State::of(&watched(Some(false), 3)), State::Down);
-        let mut paused = watched(Some(false), 3);
-        paused.monitor.paused = true;
-        assert_eq!(State::of(&paused), State::Paused);
     }
 }
