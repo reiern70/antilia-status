@@ -223,7 +223,6 @@ async fn the_readers_of_some_seconds_share_one_reading() {
 }
 
 #[tokio::test]
-#[ignore = "waits for issue #17"]
 async fn a_maintenance_shows_before_and_during_with_its_public_monitors_only() {
     let site = Site::new().await;
     let shop = add(&site.store, public("Shop")).await;
