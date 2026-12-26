@@ -13,13 +13,13 @@ use bails::{
 use crate::bell::{CHANGED, Changes};
 use crate::chart::{self, BARS, Point};
 use crate::checks::certificate;
-use crate::figures::{DAY, Summary, percent};
+use crate::figures::{Summary, last_day, percent};
 use crate::monitor::Kind;
 use crate::now;
 use crate::pages::monitor::MonitorPage;
 use crate::pages::monitors::MonitorsPage;
-use crate::pages::state::State;
 use crate::pages::{Id, admin_layout, database, store};
+use crate::state::State;
 use crate::store::{Span, Store, Watched};
 
 const BOARD: Handle = Handle::new();
@@ -47,13 +47,12 @@ type View = Loaded<(), Board>;
 
 impl Row {
     fn state(&self) -> State {
-        let state = &self.watched.state;
-        State::of(&self.watched.monitor, state.up, state.failures_in_row)
+        self.watched.state
     }
 
     fn millis(&self) -> String {
-        match (self.state(), self.watched.state.millis) {
-            (State::Up, Some(millis)) => format!("{millis} ms"),
+        match (self.watched.known.up, self.watched.known.millis) {
+            (Some(true), Some(millis)) => format!("{millis} ms"),
             _ => "–".into(),
         }
     }
@@ -77,7 +76,7 @@ impl Row {
         let monitor = &self.watched.monitor;
         let expires_at = self
             .watched
-            .state
+            .known
             .cert_expires_at
             .filter(|_| monitor.kind == Kind::Http);
         certificate::warning(expires_at, monitor.cert_days, self.now)
@@ -112,7 +111,7 @@ fn of<T: Default + 'static>(id: i64, read: fn(&Row) -> T) -> impl Fn(&View) -> T
 async fn load(store: &Store, now: i64) -> Result<Board, sqlx::Error> {
     let watched = store.watched().await?;
     let order: Vec<i64> = watched.iter().map(|watched| watched.monitor.id).collect();
-    let mut hours = store.summaries_of(&order, Span::Hour, now - DAY, now + 1).await?;
+    let mut hours = store.summaries_of(&order, Span::Hour, last_day(now), now + 1).await?;
     let mut points = store.last_points(&order, BARS as u32).await?;
     let rows = watched
         .into_iter()

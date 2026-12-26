@@ -13,6 +13,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::net::{IpAddr, Ipv6Addr};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -128,7 +129,7 @@ impl Login {
             .extension::<ClientAddress>()
             .map(|client| client.0)
             .or_else(|| cx.extension::<PeerAddress>().map(|peer| peer.0.ip()));
-        self.limit.begin(client, name)
+        self.limit.begin(client.map(site), name)
     }
 
     /// Whether `password` is the one `hash` was made of. Without a hash, for a user there is not, it is `false` after
@@ -165,6 +166,15 @@ impl Login {
     }
 }
 
+/// What the attempts of `client` count by: an IPv6 address by its first 48 bits, as whoever is given that much has 65,536
+/// of the networks of 64 bits Bails tells apart, and could keep the turns to hash taken.
+fn site(client: IpAddr) -> IpAddr {
+    match client.to_canonical() {
+        IpAddr::V6(address) => IpAddr::V6(Ipv6Addr::from_bits(address.to_bits() & (u128::MAX << 80))),
+        address => address,
+    }
+}
+
 /// While there is no administrator, writes a new code to make one with into a file next to the `database`, which only
 /// the program's user may read, and gives the file's path, for the log: the code itself is not to be logged. Once there
 /// is one, deletes the file, whose code is worth nothing by then.
@@ -189,4 +199,22 @@ pub async fn offer_setup(store: &Store, database: &Path) -> Result<Option<PathBu
         .map_err(failed)?;
     writeln!(written, "{code}").map_err(failed)?;
     Ok(Some(file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ipv6_address_counts_with_all_of_its_site() {
+        for (client, counted) in [
+            ("2001:db8:1:2::3", "2001:db8:1::"),
+            ("2001:db8:1:ffff::3", "2001:db8:1::"),
+            ("2001:db8:2:2::3", "2001:db8:2::"),
+            ("192.0.2.7", "192.0.2.7"),
+            ("::ffff:192.0.2.7", "192.0.2.7"),
+        ] {
+            assert_eq!(site(client.parse().unwrap()), counted.parse::<IpAddr>().unwrap());
+        }
+    }
 }

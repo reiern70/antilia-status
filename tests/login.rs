@@ -3,6 +3,7 @@
 mod common;
 
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
@@ -11,6 +12,7 @@ use antilia_status::pages::account::AccountPage;
 use antilia_status::pages::dashboard::DashboardPage;
 use antilia_status::pages::sign_in::SignInPage;
 use antilia_status::store::Store;
+use bails::push::Timer;
 use bails::resource::{Answer, Resource, ResourceContext};
 use bails::state::SESSION_COOKIE;
 use bails::{App, Mode, Result};
@@ -18,6 +20,7 @@ use bails_test::Tester;
 use common::{NAME, PASSWORD, Site, store};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
 
 const WRONG: &str = "The user name or the password is wrong.";
 const LIMITED: &str = "Too many attempts. Wait 15 minutes before you try again.";
@@ -286,4 +289,34 @@ async fn of_the_resources_only_the_address_of_the_jobs_is_open() {
     let mut visitor = Tester::new(app);
     assert_eq!(visitor.fetch_url("/report/key").await.status(), StatusCode::OK);
     assert_eq!(visitor.fetch_url("/admin/export").await.status(), StatusCode::FORBIDDEN);
+}
+
+/// How often its connection is asked again is Bails' 30 seconds in the program.
+#[tokio::test]
+async fn another_password_ends_the_pushes_to_the_other_sessions() {
+    let site = Site::new().await;
+    let app = antilia_status::app(site.store.clone(), Bell::default(), Checker::default())
+        .mode(Mode::Development)
+        .push_heartbeat(Duration::from_millis(100))
+        .build();
+    // As the server's adapter gives it.
+    let timer = Timer::new(|wait| Box::pin(tokio::time::sleep(wait)));
+    let mut other = Tester::new(app).with_extension(timer);
+    other.get("/admin").await;
+    sign_in(&mut other, NAME, PASSWORD).await;
+    other.assert_page::<DashboardPage>();
+    other.connect().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(other.assert_no_push().is_connected());
+
+    let user = site.store.user(NAME).await.unwrap().unwrap();
+    site.store
+        .change_password(&user, "another hash")
+        .await
+        .unwrap()
+        .unwrap();
+    // It is told to load the page again, which it may no longer. Heartbeats alone would have it wait without end.
+    timeout(Duration::from_secs(5), other.receive()).await.unwrap();
+    other.assert_page::<SignInPage>();
+    assert!(!other.is_connected());
 }

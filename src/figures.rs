@@ -115,6 +115,13 @@ pub fn p95(millis: &mut [u32]) -> Option<u32> {
     millis.get(rank.checked_sub(1)?).copied()
 }
 
+/// When the last 24 hours begin at `now`, for every page that tells their uptime: 24 whole hours before the running
+/// one. So the summaries of the hours and the single results give the same, and a job that reports once a day has one
+/// of its reports in it.
+pub fn last_day(now: i64) -> i64 {
+    (now.div_euclid(HOUR) - 24) * HOUR
+}
+
 /// The last `count` spans of `span` milliseconds, [`HOUR`] or [`DAY`], the oldest first and the one of `now` last.
 /// Each takes the `summaries` that start in it, in any order; one without any is empty, and older or later summaries
 /// are left out.

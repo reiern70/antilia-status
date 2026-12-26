@@ -2,9 +2,12 @@
 
 mod common;
 
-use antilia_status::maintenance::{Maintenance, PublicMaintenance, Repeats, is_on};
+use std::collections::BTreeSet;
+
+use antilia_status::maintenance::{Maintenance, PublicMaintenance, Repeats, end_of, monitors_in};
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::now;
+use antilia_status::scheduler;
 use antilia_status::store::Store;
 use chrono::{DateTime, NaiveDateTime};
 use common::{Site, monitor, store};
@@ -28,7 +31,9 @@ async fn add_monitor(store: &Store, name: &str) -> i64 {
 
 async fn on(store: &Store, monitor: i64, at: i64) -> bool {
     let mut read = store.pool().acquire().await.unwrap();
-    is_on(&mut read, monitor, at).await.unwrap()
+    let on = end_of(&mut read, monitor, at).await.unwrap().is_some();
+    assert_eq!(monitors_in(&mut read, at).await.unwrap().contains(&monitor), on);
+    on
 }
 
 #[tokio::test]
@@ -256,4 +261,50 @@ async fn the_list_has_first_what_is_on_and_last_what_is_over() {
         .map(|title| html.find(&format!(">{title}</h2>")).unwrap())
         .collect();
     assert!(places.is_sorted(), "{places:?}");
+}
+
+#[tokio::test]
+async fn the_next_begin_or_end_is_known() {
+    let (store, _folder) = store().await;
+    let start = 1_800_000_000_000;
+    assert_eq!(store.maintenances_on(start).await.unwrap(), (BTreeSet::new(), None));
+    let daily = plan("Backup", start, start + HOUR, Repeats::Daily);
+    let daily = store.save_maintenance(&daily, &[]).await.unwrap().unwrap();
+    let once = plan("Move", start + HOUR / 2, start + 2 * HOUR, Repeats::Never);
+    let once = store.save_maintenance(&once, &[]).await.unwrap().unwrap();
+    for (at, on, next) in [
+        (start - 5, vec![], start),
+        (start, vec![daily], start + HOUR / 2),
+        (start + HOUR / 2, vec![daily, once], start + HOUR),
+        (start + HOUR, vec![once], start + 2 * HOUR),
+        (start + 2 * HOUR, vec![], start + DAY),
+    ] {
+        let expected = (BTreeSet::from_iter(on), Some(next));
+        assert_eq!(store.maintenances_on(at).await.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn an_open_list_follows_what_begins_and_ends() {
+    let mut site = Site::new().await;
+    let shop = add_monitor(&site.store, "Shop").await;
+    let once = Maintenance {
+        starts_at: now() + 1_500,
+        ends_at: now() + 3_000,
+        ..plan("Move", now(), now() + HOUR, Repeats::Never)
+    };
+    let id = site.store.save_maintenance(&once, &[shop]).await.unwrap().unwrap();
+    tokio::spawn(scheduler::follow_maintenance(site.store.clone(), site.bell.clone()));
+    tokio::spawn(scheduler::tell_pages(site.tester.app().pusher(), site.bell.clone()));
+    site.tester.get("/admin/maintenance").await;
+    site.tester.assert_text(&format!("list:rows:{id}:state"), "Next");
+    site.tester.connect().await;
+
+    for state in ["On now", "Over"] {
+        site.tester.receive().await;
+        site.tester
+            .assert_updated("list")
+            .assert_not_updated("form")
+            .assert_text(&format!("list:rows:{id}:state"), state);
+    }
 }

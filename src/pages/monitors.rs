@@ -10,8 +10,8 @@ use crate::bell::Bell;
 use crate::monitor::Kind;
 use crate::pages::monitor::MonitorPage;
 use crate::pages::monitor_form::{MonitorFormPage, MonitorFormParams, span};
-use crate::pages::state::State;
 use crate::pages::{Id, admin_layout, database, store};
+use crate::state::State;
 use crate::store::Listed;
 
 /// How many monitors the page shows. A search finds the others.
@@ -123,7 +123,7 @@ fn address(row: &Listed) -> String {
 }
 
 fn state(row: &Listed) -> State {
-    State::of(&row.monitor, row.up, row.failures_in_row)
+    row.state
 }
 
 /// A handler that pauses the monitor `id`, or resumes it.

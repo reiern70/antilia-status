@@ -19,13 +19,9 @@ pub struct Late {
     pub reported_at: Option<i64>,
 }
 
-fn interval(monitor: &Monitor) -> i64 {
-    i64::from(monitor.interval_s) * 1000
-}
-
 /// How long after a report the next one is late.
 fn allowed(monitor: &Monitor) -> i64 {
-    interval(monitor) + i64::from(monitor.timeout_s) * 1000
+    (i64::from(monitor.interval_s) + i64::from(monitor.timeout_s)) * 1000
 }
 
 impl Store {
@@ -57,8 +53,9 @@ impl Store {
         Ok((kept > 0 && !monitor.paused).then_some(now))
     }
 
-    /// Whether the report of `monitor`, as its settings were read, is late now, and sets when it is due next: after a
-    /// whole interval for one that starts, and again after each interval without a report.
+    /// Whether the report of `monitor`, as its settings were read, is late now. For one that starts it sets when it is
+    /// due, a whole interval from now. For one that is late whoever records it does, so that a stop before that has it
+    /// found late again.
     pub async fn report_late(&self, monitor: &Monitor) -> Result<Option<Late>, sqlx::Error> {
         let mut write = self.write().await?;
         let now = now();
@@ -78,13 +75,15 @@ impl Store {
         if !starts && due_at > now {
             return Ok(None);
         }
-        let next = now + if starts { allowed(monitor) } else { interval(monitor) };
+        if !starts {
+            return Ok(Some(Late { at: now, reported_at }));
+        }
         sqlx::query("UPDATE monitor_state SET next_check_at = ? WHERE monitor_id = ?")
-            .bind(next)
+            .bind(now + allowed(monitor))
             .bind(monitor.id)
             .execute(&mut *write)
             .await?;
         write.commit().await?;
-        Ok((!starts).then_some(Late { at: now, reported_at }))
+        Ok(None)
     }
 }

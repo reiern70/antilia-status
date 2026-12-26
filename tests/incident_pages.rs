@@ -3,7 +3,7 @@
 mod common;
 
 use antilia_status::bell::{CHANGED, Changes};
-use antilia_status::monitor::Kind;
+use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::pages::Id;
 use antilia_status::pages::incident::IncidentPage;
 use antilia_status::pages::incidents::{IncidentsPage, IncidentsParams, NOTE_MAX, PER_PAGE};
@@ -38,7 +38,10 @@ async fn by_checks(store: &Store, monitor_id: i64, title: &str, opened_at: i64) 
 #[tokio::test]
 async fn an_incident_is_opened_by_hand() {
     let mut site = Site::new().await;
-    let shop = monitor("Shop", Kind::Http, "https://shop.example");
+    let shop = Monitor {
+        public: true,
+        ..monitor("Shop", Kind::Http, "https://shop.example")
+    };
     let shop = site.store.add_monitor(&shop).await.unwrap();
 
     site.tester.start::<IncidentsPage>(LIST).await;
@@ -370,4 +373,25 @@ async fn the_incidents_of_a_monitor_are_newest_first() {
         ..by_hand("Of one deleted")
     };
     assert_eq!(store.open_incident(&gone, 1_000).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn one_of_a_monitor_that_is_not_public_says_it_is_not_shown() {
+    let mut site = Site::new().await;
+    let shop = monitor("Shop", Kind::Http, "https://shop.example");
+    let shop = site.store.add_monitor(&shop).await.unwrap();
+    let slow = NewIncident {
+        monitor_id: Some(shop),
+        public: true,
+        ..by_hand("Slow")
+    };
+    let id = site.store.open_incident(&slow, 1_000).await.unwrap().unwrap();
+    site.tester.start::<IncidentPage>(Id { id }).await;
+    site.tester.assert_text(
+        "incident:facts:public",
+        "Not shown while its monitor is not shown there",
+    );
+    site.tester.start::<IncidentsPage>(LIST).await;
+    site.tester
+        .assert_text(&format!("list:rows:{id}:about"), "Shop · opened by hand · not public");
 }

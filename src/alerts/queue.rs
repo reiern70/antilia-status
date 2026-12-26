@@ -21,6 +21,9 @@ use crate::store::{Store, Waiting};
 /// The minutes from each attempt to the next, about 16 hours in all.
 const PAUSES: [i64; 9] = [1, 2, 5, 15, 30, 60, 120, 240, 480];
 
+/// The longest of them, in milliseconds.
+const LONGEST_PAUSE: i64 = 480 * 60_000;
+
 /// How many channels are told at once. Each gets one alert at a time.
 const AT_ONCE: usize = 8;
 
@@ -30,16 +33,35 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// How long the loop leaves a database that failed alone.
 const AFTER_AN_ERROR: Duration = Duration::from_secs(5);
 
-/// Writes an alert of `event` for each enabled channel. `incidents::follow` calls it within its transaction.
-pub async fn add(write: &mut SqliteConnection, incident_id: i64, event: IncidentEvent) -> Result<(), sqlx::Error> {
-    sqlx::query(
+/// Writes an alert of `event` for each enabled channel, and gives how many it wrote. `incidents::follow` calls it within
+/// its transaction. That it closed is for the channels told that it opened: those that will be, and those that may have
+/// been by an attempt that failed.
+pub async fn add(write: &mut SqliteConnection, incident_id: i64, event: IncidentEvent) -> Result<u64, sqlx::Error> {
+    let added = sqlx::query(
         "INSERT INTO delivery (channel_id, incident_id, event, next_attempt_at)
-         SELECT id, ?, ?, ? FROM channel WHERE enabled
+         SELECT id, ?1, ?2, ?3 FROM channel
+         WHERE enabled AND (?2 = 'opened' OR EXISTS (
+             SELECT 1 FROM delivery o
+             WHERE o.channel_id = channel.id AND o.incident_id = ?1 AND o.event = 'opened'
+               AND (o.attempts > 0 OR o.next_attempt_at IS NOT NULL)))
          ON CONFLICT DO NOTHING",
     )
     .bind(incident_id)
     .bind(event)
     .bind(now())
+    .execute(write)
+    .await?;
+    Ok(added.rows_affected())
+}
+
+/// Gives up the alerts of the incident that wait, for the reason `why`.
+pub async fn give_up(write: &mut SqliteConnection, incident_id: i64, why: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE delivery SET next_attempt_at = NULL, last_error = ?
+         WHERE incident_id = ? AND next_attempt_at IS NOT NULL",
+    )
+    .bind(why)
+    .bind(incident_id)
     .execute(write)
     .await?;
     Ok(())
@@ -80,7 +102,7 @@ pub async fn send_alerts(store: Store, checker: Checker, bell: Bell, origin: Str
     // The channel each task tells.
     let mut busy = HashMap::new();
     loop {
-        let wait = match begin_due(&store, &checker, &origin, &mut sending, &mut busy).await {
+        let wait = match begin_due(&store, &checker, &bell, &origin, &mut sending, &mut busy).await {
             Ok(wait) => wait,
             Err(error) => {
                 tracing::error!("the alerts that wait could not be read: {error}");
@@ -108,6 +130,7 @@ pub async fn send_alerts(store: Store, checker: Checker, bell: Bell, origin: Str
 async fn begin_due(
     store: &Store,
     checker: &Checker,
+    bell: &Bell,
     origin: &str,
     sending: &mut JoinSet<()>,
     busy: &mut HashMap<Id, i64>,
@@ -122,12 +145,21 @@ async fn begin_due(
             continue;
         }
         let left = waiting.next_attempt_at - now();
-        if left > 0 {
+        // One further away than it is ever set is of a clock that was set back since: it is due.
+        if (1..=LONGEST_PAUSE).contains(&left) {
             wait = wait.min(Duration::from_millis(left.unsigned_abs()));
             continue;
         }
         let channel = waiting.channel_id;
-        let task = sending.spawn(attempt(store.clone(), checker.clone(), origin.to_owned(), waiting));
+        let (attempt, bell) = (
+            attempt(store.clone(), checker.clone(), origin.to_owned(), waiting),
+            bell.clone(),
+        );
+        let task = sending.spawn(async move {
+            attempt.await;
+            // The page of the alerts says what became of it.
+            bell.changed();
+        });
         busy.insert(task.id(), channel);
     }
     Ok(wait)
