@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use antilia_widgets::table::{MOST_PUSHED_KEYS, RowsPush};
 use bails::push::{Push, Pusher};
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until};
@@ -18,6 +19,7 @@ use crate::bell::{Bell, CHANGED, Changes};
 use crate::checks::{CheckResult, Checker};
 use crate::monitor::{Kind, Monitor};
 use crate::now;
+use crate::pages::monitors::ROWS;
 use crate::reports;
 use crate::store::{Planned, Store};
 
@@ -260,6 +262,13 @@ pub async fn tell_pages(pusher: Pusher, bell: Bell) {
             continue;
         }
         let next = Instant::now() + BETWEEN_PUSHES;
+        // The table of the monitors takes the rows by their keys, unless `all` has it read them all again.
+        if !changes.all {
+            let ids: Vec<i64> = changes.monitors.iter().copied().collect();
+            for ids in ids.chunks(MOST_PUSHED_KEYS) {
+                pusher.send(ROWS, RowsPush::changed(ids).fire_of(ROWS));
+            }
+        }
         match Push::new().fire_of(CHANGED, &changes) {
             Ok(push) => pusher.send(CHANGED, push),
             Err(error) => tracing::error!(%error, "the pages could not be told of a change"),

@@ -2,6 +2,7 @@
 //!
 //! What it checks is kept with a new monitor and never changes, as its history would tell of two things.
 
+use antilia_widgets::NotifyExt;
 use bails::form::{Length, Level, Range, ValidationError};
 use bails::{
     BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DropDownChoice, Error, ErrorKind, EventContext,
@@ -359,19 +360,21 @@ async fn store_monitor(editing: &mut Editing, cx: &mut EventContext<'_>) -> Resu
         }
         let id = store.add_monitor(&added).await.map_err(database)?;
         ring(cx);
-        cx.message_on_next_page(Level::Success, format!("{} was added.", monitor.name));
+        let added = format!("{} was added.", monitor.name);
         return if is_job {
+            cx.message_on_next_page(Level::Success, added);
             cx.redirect::<MonitorFormPage>(MonitorFormParams {
                 id: Some(id),
                 kind: None,
             })
         } else {
+            cx.notify(Level::Success, added);
             cx.redirect::<MonitorsPage>(())
         };
     }
     if store.save_monitor(monitor).await.map_err(database)? {
         ring(cx);
-        cx.message_on_next_page(Level::Success, format!("{} was saved.", monitor.name));
+        cx.notify(Level::Success, format!("{} was saved.", monitor.name));
         return cx.redirect::<MonitorsPage>(());
     }
     cx.error("Not saved: someone changed or deleted this monitor since you opened it. Open it again from the list.");

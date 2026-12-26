@@ -4,10 +4,15 @@ mod common;
 
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::pages::monitor_form::{MonitorFormPage, MonitorFormParams};
-use antilia_status::pages::monitors::MonitorsPage;
+use antilia_status::pages::monitors::{DONE, Done, MonitorsPage};
 use antilia_status::store::Store;
+use antilia_widgets::table::{ACTION_EVENT, SORT_ACTION_PREFIX};
+use bails::push::PUSH_EVENT;
+use bails_test::Tester;
 use common::{Site, monitor, store};
 use http::StatusCode;
+
+const TABLE: &str = "list:some:table";
 
 fn new_of(kind: Kind) -> MonitorFormParams {
     MonitorFormParams {
@@ -44,6 +49,33 @@ async fn state(store: &Store, id: i64) -> (i64, i64, Option<bool>, Option<i64>) 
         .unwrap()
 }
 
+/// Asks for `action` in the row of the monitor `id`, as a click does.
+async fn act(tester: &mut Tester, action: &str, id: i64) {
+    tester
+        .fire_with(TABLE, ACTION_EVENT, &[("action", action), ("key", &id.to_string())])
+        .await;
+}
+
+/// Waits until the store has `id` paused or not, as `paused` says, or without it when `None`: a row's action writes
+/// after the answer.
+async fn wait_for(store: &Store, id: i64, paused: Option<bool>) {
+    for _ in 0..500 {
+        if store.monitor(id).await.unwrap().map(|monitor| monitor.paused) == paused {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the monitor {id} is not as asked: {paused:?}");
+}
+
+/// The row of the monitor `id` in the page.
+fn row(tester: &Tester, id: i64) -> String {
+    let html = tester.html();
+    let start = html.find(&format!("data-key=\"{id}\"")).expect("the row is there");
+    let row = &html[start..];
+    row[..row.find("</tr>").expect("the row ends")].to_owned()
+}
+
 #[tokio::test]
 async fn a_web_address_is_added_and_listed() {
     let mut site = Site::new().await;
@@ -65,11 +97,14 @@ async fn a_web_address_is_added_and_listed() {
         .await;
     tester
         .assert_page::<MonitorsPage>()
-        .assert_feedback("messages", &["<b>Shop</b> was added."])
-        .assert_text("list:rows:1:state", "Not checked yet")
-        .assert_text("list:rows:1:every", "Every 5 minutes")
+        .assert_contains("&lt;b&gt;Shop&lt;/b&gt; was added.")
         .assert_not_contains("<b>Shop")
         .assert_not_contains("secret");
+    let shown = row(tester, 1);
+    assert!(
+        shown.contains("Not checked yet") && shown.contains("Every 5 minutes"),
+        "{shown}"
+    );
     let kept = site.store.monitor(1).await.unwrap().unwrap();
     let given = Monitor {
         id: 1,
@@ -209,7 +244,7 @@ async fn a_change_is_not_written_over_another_one() {
     site.tester.form("form").fill("name", "First").submit_with("save").await;
     site.tester
         .assert_page::<MonitorsPage>()
-        .assert_feedback("messages", &["First was saved."]);
+        .assert_contains("First was saved.");
     other.form("form").fill("name", "Second").submit_with("save").await;
     other.assert_page::<MonitorFormPage>().assert_contains("Not saved: ");
     assert_eq!(site.store.monitor(id).await.unwrap().unwrap().name, "First");
@@ -231,21 +266,33 @@ async fn a_monitor_is_paused_resumed_and_deleted_in_the_list() {
     }
     let tester = &mut site.tester;
     tester.start::<MonitorsPage>(()).await;
-    tester.assert_invisible("list:rows:1:resume");
+    assert!(!row(tester, 1).contains("\"resume\""));
 
-    tester.click("list:rows:1:pause").await;
-    tester
-        .assert_updated("list")
-        .assert_feedback("messages", &["Shop is paused."])
-        .assert_text("list:rows:1:state", "Paused")
-        .assert_text("list:rows:2:state", "Not checked yet")
-        .assert_invisible("list:rows:1:pause");
-    tester.click("list:rows:1:resume").await;
-    tester.assert_text("list:rows:1:state", "Not checked yet");
+    act(tester, "pause", 1).await;
+    wait_for(&site.store, 1, Some(true)).await;
+    // What the program pushes to the page then.
+    let done = Done {
+        done: true,
+        text: "Shop is paused.".into(),
+    };
+    let data = serde_json::to_string(&done).unwrap();
+    let topic = DONE;
+    let pushed = [("topic", topic.as_str()), ("data", data.as_str())];
+    tester.fire_with("messages", PUSH_EVENT, &pushed).await;
+    tester.assert_contains("Shop is paused.");
 
-    tester.click("list:rows:1:delete").await;
-    tester.assert_feedback("messages", &["Shop was deleted."]);
-    assert!(site.store.monitor(1).await.unwrap().is_none());
+    tester.start::<MonitorsPage>(()).await;
+    assert!(row(tester, 1).contains("Paused") && !row(tester, 1).contains("\"pause\""));
+    assert!(row(tester, 2).contains("Not checked yet"));
+    act(tester, "resume", 1).await;
+    wait_for(&site.store, 1, Some(false)).await;
+
+    // Deleting asks first.
+    act(tester, "delete", 1).await;
+    tester.assert_contains("Delete Shop?");
+    assert!(site.store.monitor(1).await.unwrap().is_some());
+    act(tester, "_antilia-confirm", 1).await;
+    wait_for(&site.store, 1, None).await;
     assert!(site.store.monitor(2).await.unwrap().is_some());
 }
 
@@ -260,13 +307,41 @@ async fn the_search_finds_a_name_an_address_or_a_group() {
     }
     let tester = &mut site.tester;
     tester.start::<MonitorsPage>(()).await;
-    tester.assert_invisible("list:empty").assert_invisible("list:more");
-    tester.fire_with("search", "input", &[("search", "TWO.")]).await;
+    tester.assert_invisible("list:empty");
+    let search = format!("{TABLE}:search:search");
+    tester.form(&search).fill("text", "TWO.").submit().await;
+    tester.assert_contains("Mail").assert_not_contains("Shop");
+    tester.form(&search).fill("text", "%").submit().await;
     tester
-        .assert_text("list:rows:2:open:name", "Mail")
-        .assert_not_contains("Shop");
-    tester.fire_with("search", "input", &[("search", "%")]).await;
-    tester.assert_visible("list:none").assert_invisible("list:empty");
+        .assert_contains("No Records Found")
+        .assert_invisible("list:empty");
+}
+
+#[tokio::test]
+async fn the_table_is_sorted_by_what_its_columns_mean() {
+    let mut site = Site::new().await;
+    for (name, every, paused) in [("a", 300, true), ("B", 60, false), ("c", 3600, false)] {
+        let mut added = monitor(name, Kind::Http, "https://shop.example");
+        (added.interval_s, added.paused) = (every, paused);
+        site.store.add_monitor(&added).await.unwrap();
+    }
+    checked(&site.store, 3).await;
+    let tester = &mut site.tester;
+    tester.start::<MonitorsPage>(()).await;
+    let keys = |tester: &Tester| -> Vec<char> {
+        let html = tester.html();
+        html.match_indices(" data-key=\"")
+            .filter_map(|(at, found)| html[at + found.len()..].chars().next())
+            .collect()
+    };
+    assert_eq!(keys(tester), ['1', '2', '3']);
+    for (column, order) in [("every", ['2', '1', '3']), ("state", ['3', '2', '1'])] {
+        let sort = format!("{SORT_ACTION_PREFIX}{column}");
+        tester
+            .fire_with(TABLE, ACTION_EVENT, &[("action", sort.as_str())])
+            .await;
+        assert_eq!(keys(tester), order, "{column}");
+    }
 }
 
 #[tokio::test]
@@ -282,8 +357,14 @@ async fn the_page_works_without_javascript() {
         .submit_with("save")
         .await;
     tester.assert_page::<MonitorsPage>();
-    tester.click("list:rows:1:pause").await;
-    tester.assert_text("list:rows:1:state", "Paused");
+    let shown = row(tester, 1);
+    let link = shown.split("data-dt-action=\"pause\" href=\"").nth(1).unwrap();
+    let link = link[..link.find('"').unwrap()].replace("&amp;", "&");
+    tester.get(&link).await;
+    wait_for(&site.store, 1, Some(true)).await;
+    // Nothing is pushed to such a page: it shows it once it is loaded again.
+    tester.start::<MonitorsPage>(()).await;
+    assert!(row(tester, 1).contains("Paused"));
 }
 
 #[tokio::test]

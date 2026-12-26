@@ -14,6 +14,8 @@ pub struct Listed {
     pub monitor: Monitor,
     /// `None` before the first check.
     pub up: Option<bool>,
+    /// The response time of its last check.
+    pub millis: Option<u32>,
     #[sqlx(skip)]
     pub state: State,
 }
@@ -32,7 +34,7 @@ impl Store {
     /// The first `limit` monitors, by name, whose name, address or group holds `text`; any when it is empty.
     pub async fn monitors_with(&self, text: &str, limit: u32) -> Result<Vec<Listed>, sqlx::Error> {
         let mut found: Vec<Listed> = sqlx::query_as(
-            "SELECT monitor.*, monitor_state.up
+            "SELECT monitor.*, monitor_state.up, monitor_state.millis
              FROM monitor JOIN monitor_state ON monitor_state.monitor_id = monitor.id
              WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(lower(address), lower(?1))
                  OR instr(lower(public_group), lower(?1))
@@ -48,6 +50,18 @@ impl Store {
             row.state = states.get(&row.monitor.id).copied().unwrap_or_default();
         }
         Ok(found)
+    }
+
+    /// How many monitors [`monitors_with`](Self::monitors_with) finds.
+    pub async fn count_monitors_with(&self, text: &str) -> Result<u64, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM monitor
+             WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(lower(address), lower(?1))
+                 OR instr(lower(public_group), lower(?1))",
+        )
+        .bind(text)
+        .fetch_one(self.pool())
+        .await
     }
 
     /// When each monitor that is not paused is to be checked, the first ones first.
