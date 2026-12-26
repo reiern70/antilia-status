@@ -1,6 +1,6 @@
 # How monitors become plugins
 
-A design, written before the code. The guide for whoever writes a plugin comes with the last step.
+Why the plugins are as they are. [plugins.md](plugins.md) is the guide for whoever writes one or installs one.
 
 ## The parts
 
@@ -269,11 +269,3 @@ What this rules out, for whoever writes a plugin:
 - Long computations are slow, and end at the limit.
 
 wasmi was audited in its versions 0.31 and 0.36 to 0.38. Version 2 has had no audit of its own.
-
-## The steps
-
-1. The contract, the four kinds moved to it, "cannot be checked". `Secret` waits, since no present kind has one.
-2. The alert of a monitor that cannot be checked.
-3. Programs from a folder, and `Secret`; then what they are kept from.
-4. The guide, both ways.
-5. Modules in WebAssembly: the runtime and one function are there. The loader, TCP, DNS and the log are not.

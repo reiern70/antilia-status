@@ -7,6 +7,7 @@
 - Public pages are below `/`, an administrator's below `/admin`.
 - A reason of a failure is for the administrator. The public page, and anything it is made from, never has one, nor an
   address or a secret.
+- A kind of monitor is a plugin: `docs/plugins.md` tells how to add one, and what to keep to.
 - Charts are SVG drawn on the server (`src/chart.rs`), without a script.
 - What Bails lacks, or what gets in the way, goes into the pull request under "Bails", with the evidence.
 - Before a pull request: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
