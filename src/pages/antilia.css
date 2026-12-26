@@ -137,3 +137,17 @@ a { color: var(--sea); }
 .incident-facts dt { color: var(--soft); }
 .incident-facts dd { margin: 0 0 .75rem; }
 .incident-actions, .incident-pages { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0 0 1rem; }
+/* Signing in, and the account. */
+.login { max-width: 24rem; margin: 0 auto; }
+main:not(.public) .login { margin: 1.5rem 0 0; }
+.login h2 { font-size: 1.125rem; line-height: 1.2; margin: 0 0 .5rem; }
+.login label { display: block; font-weight: 600; }
+.login input { width: 100%; padding: .5rem; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--soft); border-radius: .25rem; }
+.login input[aria-invalid="true"] { border-color: var(--down); }
+.login button, .signed-in button { min-height: 2.75rem; padding: .5rem 1rem; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--sea); border-radius: .25rem; }
+.login button { width: 100%; color: var(--card); background: var(--sea); }
+.signed-in button { color: var(--sea); background: none; }
+.login .messages { margin: 0 0 1rem; padding: 0; list-style: none; }
+.login .messages:empty { display: none; }
+.signed-in { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.signed-in > span { overflow-wrap: anywhere; }

@@ -4,14 +4,20 @@
 
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
+use antilia_status::login::Visit;
 use antilia_status::monitor::{Kind, Monitor};
 use antilia_status::store::Store;
+use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
 use bails::Mode;
 use bails_test::Tester;
 use tempfile::TempDir;
 
+/// The administrator of a [`Site`].
+pub const NAME: &str = "ana";
+pub const PASSWORD: &str = "correct horse battery";
+
 pub struct Site {
-    /// A browser on the site, in which an administrator is signed in, once there is a login.
+    /// A browser on the site, in which an administrator is signed in.
     pub tester: Tester,
     pub store: Store,
     pub bell: Bell,
@@ -26,8 +32,23 @@ impl Site {
         let app = antilia_status::app(store.clone(), bell.clone(), Checker::default())
             .mode(Mode::Development)
             .build();
+        // A hash that takes no time, unlike those the program makes.
+        let quick = Params::new(8, 1, 1, None).unwrap();
+        let hash = Argon2::new(Algorithm::Argon2id, Version::V0x13, quick)
+            .hash_password(PASSWORD.as_bytes())
+            .unwrap()
+            .to_string();
+        let code = store.new_setup_code().await.unwrap().unwrap();
+        let user = store.add_first_user(&code, NAME, &hash).await.unwrap().unwrap();
+        let mut tester = Tester::new(app);
+        tester
+            .change_session(|session| {
+                session.renew();
+                session.data::<Visit>().user = Some(user);
+            })
+            .await;
         Self {
-            tester: Tester::new(app),
+            tester,
             store,
             bell,
             folder,

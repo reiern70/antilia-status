@@ -28,6 +28,7 @@ pub use results::{Keep, MonitorState, Recorded, Span, StoredResult, remove_old_h
 #[derive(Clone, Debug)]
 pub struct Store {
     pool: SqlitePool,
+    stamps: users::Stamps,
 }
 
 impl Store {
@@ -45,7 +46,8 @@ impl Store {
             .connect_with(options)
             .await?;
         sqlx::migrate!().run(&pool).await?;
-        Ok(Self { pool })
+        let stamps = users::Stamps::read(&pool).await?;
+        Ok(Self { pool, stamps })
     }
 
     /// The connections, for a query that only reads, or a single one that writes.
