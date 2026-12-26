@@ -1,6 +1,7 @@
 //! The channels of the alerts, and the mail server. Issue #13, with #14.
 
-use bails::form::{Length, Range, ValidationError};
+use antilia_widgets::NotifyExt;
+use bails::form::{Length, Level, Range, ValidationError};
 use bails::{
     BoxFuture, Button, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext, FeedbackPanel, Form,
     Handle, InState, Label, Link, ListView, Loaded, PageContext, PageLink, PasswordField, Result, TextField, lens,
@@ -15,6 +16,7 @@ use crate::bell::{Bell, CHANGED, Changes};
 use crate::checks::Checker;
 use crate::incidents::IncidentEvent;
 use crate::monitor::Unreadable;
+use crate::pages::question::{Asking, question};
 use crate::pages::webhooks::WebhooksPage;
 use crate::pages::{admin_layout, database, store, time};
 use crate::store::Delivery;
@@ -22,6 +24,7 @@ use crate::store::Delivery;
 /// How many of the last alerts are shown.
 const LAST_ALERTS: u32 = 20;
 
+const ADDRESSES: Handle = Handle::new();
 /// The part of the page that changes by itself.
 const LAST: Handle = Handle::new();
 
@@ -39,7 +42,7 @@ pub struct Writing {
     #[serde(skip)]
     password: String,
     /// The channel they are asked about.
-    deleting: Option<i64>,
+    asking: Asking<i64>,
 }
 
 /// What the page shows of the database, loaded for each request.
@@ -88,45 +91,45 @@ impl DataPage for AlertsPage {
         Box::new(AlertsView {
             layout: admin_layout(),
             webhooks: PageLink::to::<WebhooksPage>(|_: &Shown| ()),
-            messages: FeedbackPanel::new(),
-            none: Container::empty().visible_when(|page: &Shown| page.data().emails.is_empty()),
-            emails: ListView::new(
-                |page: &Shown| page.data().emails.iter().map(|channel| channel.id).collect::<Vec<_>>(),
-                |id: i64| alerts_view::Emails {
-                    name: Label::new(move |page: &Shown| {
-                        email_of(page, id)
-                            .map(|channel| channel.name.clone())
-                            .unwrap_or_default()
-                    }),
-                    off: Container::empty().visible_when(move |page: &Shown| !is_on(page, id)),
-                    address: Label::new(move |page: &Shown| {
-                        email_of(page, id)
-                            .map(|channel| channel.target.clone())
-                            .unwrap_or_default()
-                    }),
-                    test: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                        change(page, cx, id, Change::Test)
-                    }),
-                    turn_off: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                        change(page, cx, id, Change::Turn(false))
-                    })
-                    .visible_when(move |page: &Shown| is_on(page, id)),
-                    turn_on: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                        change(page, cx, id, Change::Turn(true))
-                    })
-                    .visible_when(move |page: &Shown| !is_on(page, id)),
-                    delete: Link::new(move |page: &mut Shown, _: &mut EventContext<'_>| page.deleting = Some(id))
-                        .visible_when(move |page: &Shown| page.deleting != Some(id)),
-                    confirm: Container::new(alerts_view::emails::Confirm {
-                        yes: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                            change(page, cx, id, Change::Delete)
+            addresses: Container::new(alerts_view::Addresses {
+                none: Container::empty().visible_when(|page: &Shown| page.data().emails.is_empty()),
+                emails: ListView::new(
+                    |page: &Shown| page.data().emails.iter().map(|channel| channel.id).collect::<Vec<_>>(),
+                    |id: i64| alerts_view::addresses::Emails {
+                        name: Label::new(move |page: &Shown| {
+                            email_of(page, id)
+                                .map(|channel| channel.name.clone())
+                                .unwrap_or_default()
                         }),
-                        no: Link::new(|page: &mut Shown, _: &mut EventContext<'_>| page.deleting = None),
-                    })
-                    .visible_when(move |page: &Shown| page.deleting == Some(id)),
-                },
-            ),
+                        off: Container::empty().visible_when(move |page: &Shown| !is_on(page, id)),
+                        address: Label::new(move |page: &Shown| {
+                            email_of(page, id)
+                                .map(|channel| channel.target.clone())
+                                .unwrap_or_default()
+                        }),
+                        test: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
+                            change(page, cx, id, Change::Test)
+                        }),
+                        turn_off: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
+                            change(page, cx, id, Change::Turn(false))
+                        })
+                        .visible_when(move |page: &Shown| is_on(page, id)),
+                        turn_on: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
+                            change(page, cx, id, Change::Turn(true))
+                        })
+                        .visible_when(move |page: &Shown| !is_on(page, id)),
+                        delete: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
+                            let address = email_of(page, id).map(|channel| channel.target.clone());
+                            let title = format!("Delete {}?", address.unwrap_or_default());
+                            let text = "It gets no more alerts, nor those that wait.";
+                            page.asking.ask(cx, id, title, text, "Delete");
+                        }),
+                    },
+                ),
+            })
+            .handle(ADDRESSES),
             new: Form::new(alerts_view::New {
+                messages: FeedbackPanel::within_parent(),
                 name: TextField::new(InState(lens!(Writing => name)))
                     .required()
                     .validator(Length::max(80))
@@ -139,6 +142,7 @@ impl DataPage for AlertsPage {
             }),
             missing: Container::empty().visible_when(|page: &Shown| !page.data().has_server),
             server: Form::new(alerts_view::Server {
+                messages: FeedbackPanel::within_parent(),
                 host: TextField::new(InState(lens!(Writing => server.host)))
                     .required()
                     .validator(|text: &String| readable(email::server_name(text)))
@@ -208,6 +212,9 @@ impl DataPage for AlertsPage {
                 }
             })
             .handle(LAST),
+            question: question(InState(lens!(Writing => asking)), |page: &mut Shown, cx, id| {
+                change(page, cx, id, Change::Delete)
+            }),
         })
     }
 }
@@ -247,35 +254,49 @@ enum Change {
     Delete,
 }
 
-fn change<'a>(page: &'a mut Shown, cx: &'a mut EventContext<'_>, id: i64, change: Change) -> BoxFuture<'a, ()> {
+fn change<'a>(_page: &'a mut Shown, cx: &'a mut EventContext<'_>, id: i64, change: Change) -> BoxFuture<'a, ()> {
     Box::pin(async move {
-        if let Err(error) = try_change(page, cx, id, change).await {
+        if let Err(error) = try_change(cx, id, change).await {
             cx.fail(error);
         }
     })
 }
 
-async fn try_change(page: &mut Shown, cx: &mut EventContext<'_>, id: i64, change: Change) -> Result<()> {
+async fn try_change(cx: &mut EventContext<'_>, id: i64, change: Change) -> Result<()> {
     let store = store(cx.extension())?;
-    page.deleting = None;
+    cx.add(&ADDRESSES);
     // A webhook is not this page's to change, whatever id it is sent.
     let channel = store.channel(id).await.map_err(database)?;
     let Some(channel) = channel.filter(|channel| channel.kind == ChannelKind::Email) else {
-        cx.error("That address was deleted meanwhile.");
+        cx.notify(Level::Warning, "That address was deleted meanwhile.");
         return Ok(());
     };
     match change {
         Change::Test => {
             let checker = cx.extension::<Checker>().cloned().unwrap_or_default();
             match send_now(&store, &checker, &channel, &test_alert()).await {
-                Ok(()) => cx.success(format!("The mail server took a test for {}.", channel.target)),
-                Err(error) => cx.error(format!("The test for {} was not sent. {error}", channel.target)),
+                Ok(()) => cx.notify(
+                    Level::Success,
+                    format!("The mail server took a test for {}.", channel.target),
+                ),
+                Err(error) => cx.notify(
+                    Level::Error,
+                    format!("The test for {} was not sent. {error}", channel.target),
+                ),
             }
         }
-        Change::Turn(on) => store.turn_channel(id, on).await.map_err(database)?,
+        Change::Turn(on) => {
+            store.turn_channel(id, on).await.map_err(database)?;
+            let what = if on {
+                "gets the alerts again"
+            } else {
+                "gets no alerts now"
+            };
+            cx.notify(Level::Success, format!("{} {what}.", channel.target));
+        }
         Change::Delete => {
             store.delete_channel(id).await.map_err(database)?;
-            cx.success(format!("{} was deleted.", channel.target));
+            cx.notify(Level::Success, format!("{} was deleted.", channel.target));
         }
     }
     Ok(())
@@ -295,7 +316,10 @@ async fn try_add(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()> {
         .await
         .map_err(database)?;
     if added {
-        cx.success(format!("{} gets the alerts from now on.", page.email.trim()));
+        cx.notify(
+            Level::Success,
+            format!("{} gets the alerts from now on.", page.email.trim()),
+        );
         page.name.clear();
         page.email.clear();
     } else {
@@ -336,7 +360,7 @@ async fn try_save(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()> {
     }
     server.password = None;
     page.server = server;
-    cx.success("The mail server was saved. Send a test to try it.");
+    cx.notify(Level::Success, "The mail server was saved. Send a test to try it.");
     Ok(())
 }
 

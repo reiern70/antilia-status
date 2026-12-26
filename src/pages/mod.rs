@@ -11,11 +11,13 @@ pub mod maintenance;
 pub mod monitor;
 pub mod monitor_form;
 pub mod monitors;
+pub mod question;
 pub mod rows;
 pub mod sign_in;
 pub mod status;
 pub mod webhooks;
 
+use antilia_widgets::Notifications;
 use bails::{Component, Error, ErrorKind, PageLink, Result, template};
 use serde::{Deserialize, Serialize};
 
@@ -23,12 +25,14 @@ use crate::checks::Checker;
 use crate::plugins::Plugins;
 use crate::store::Store;
 
-/// The navigation around an administrator's page.
+/// What is around an administrator's page: the navigation, and the notifications, which tell what was done. What a form
+/// refuses it says itself.
 #[template("admin.html")]
 pub struct AdminLayout;
 
 /// The components of [`AdminLayout`], for a page whose components read an `S`.
-pub fn admin_layout<S: 'static>() -> AdminLayout<
+pub fn admin_layout<S: Send + Sync + 'static>() -> AdminLayout<
+    impl Component<S>,
     impl Component<S>,
     impl Component<S>,
     impl Component<S>,
@@ -43,6 +47,7 @@ pub fn admin_layout<S: 'static>() -> AdminLayout<
         nav_maintenance: PageLink::to::<maintenance::MaintenancePage>(|_: &S| ()),
         nav_alerts: PageLink::to::<alerts::AlertsPage>(|_: &S| ()),
         nav_account: PageLink::to::<account::AccountPage>(|_: &S| ()),
+        notifications: Notifications::new(),
     }
 }
 

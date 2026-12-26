@@ -1,12 +1,12 @@
 //! The list of the incidents, and the form that opens one by hand. Issue #12.
 
 use antilia_widgets::crud::SearchLook;
-use antilia_widgets::fields;
 use antilia_widgets::table::{
     AntiliaTable, Column, Confirmation, JsonRows, Place, Reading, RowActions, TableData, TableState,
 };
+use antilia_widgets::{NotifyExt, fields};
 use bails::data::{DataProvider, Query, SortOrder};
-use bails::form::Length;
+use bails::form::{Length, Level};
 use bails::{
     Args, BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext,
     FeedbackPanel, Form, Handle, InState, Keyed, Link, Loaded, PageContext, Result, TextArea, TextField, lens,
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::bell::{Bell, CHANGED, Changes};
 use crate::incidents::Incident;
 use crate::pages::incident::IncidentPage;
-use crate::pages::rows::{notifications, write};
+use crate::pages::rows::{DONE, tell, write};
 use crate::pages::{Id, admin_layout, database, store, time};
 use crate::store::incidents::{ClosedByHand, IncidentOrder, MonitorName, NamedIncident, NewIncident};
 
@@ -198,7 +198,6 @@ impl DataPage for IncidentsPage {
             .navigation(Place::Top);
         Box::new(IncidentsView {
             layout: admin_layout(),
-            messages: notifications(),
             opening: Container::new(incidents_view::Opening {
                 write: Link::new(|page: &mut Shown, cx| {
                     page.writing = true;
@@ -259,6 +258,7 @@ impl DataPage for IncidentsPage {
                     cx.keep_page();
                 }
             })
+            .on_topic(DONE, tell)
             .handle(LIST),
         })
     }
@@ -306,6 +306,7 @@ pub fn when(incident: &Incident) -> String {
 }
 
 /// How long it is from `from` to `to`, times of the database, in its two largest units: `1 h 5 min`.
+/// Its spaces are no-break ones, so that a line never ends inside it.
 pub fn lasted(from: i64, to: i64) -> String {
     let seconds = to.saturating_sub(from).max(0) / 1000;
     let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
@@ -316,12 +317,12 @@ pub fn lasted(from: i64, to: i64) -> String {
     } else if minutes > 0 {
         ((minutes, "min"), (seconds % 60, "s"))
     } else {
-        return format!("{seconds} s");
+        return format!("{seconds}\u{a0}s");
     };
     if small.0 == 0 {
-        format!("{} {}", large.0, large.1)
+        format!("{}\u{a0}{}", large.0, large.1)
     } else {
-        format!("{} {} {} {}", large.0, large.1, small.0, small.1)
+        format!("{}\u{a0}{}\u{a0}{}\u{a0}{}", large.0, large.1, small.0, small.1)
     }
 }
 
@@ -358,6 +359,7 @@ async fn try_open(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()> {
             bell.alerts_waiting();
         }
     }
+    cx.notify(Level::Success, format!("{} was opened.", new.title));
     cx.redirect::<IncidentPage>(Id { id })
 }
 
@@ -378,7 +380,7 @@ mod tests {
             (86_400, "1 d"),
             (100_000, "1 d 3 h"),
         ] {
-            assert_eq!(lasted(1_000, 1_000 + seconds * 1000), text);
+            assert_eq!(lasted(1_000, 1_000 + seconds * 1000), text.replace(' ', "\u{a0}"));
         }
         assert_eq!(lasted(i64::MIN, i64::MAX), lasted(0, i64::MAX));
     }

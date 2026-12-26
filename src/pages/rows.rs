@@ -1,9 +1,9 @@
 //! What the tables of an administrator's pages share: a change asked for in a row, and how the page hears of it.
 
-use antilia_widgets::{Notifications, NotifyExt};
+use antilia_widgets::NotifyExt;
 use bails::form::Level;
 use bails::push::{Push, Pusher, TopicOf};
-use bails::{ComponentExt, Error, ErrorKind, EventContext};
+use bails::{Error, ErrorKind, EventContext};
 use serde::{Deserialize, Serialize};
 
 use crate::bell::Bell;
@@ -20,16 +20,12 @@ pub struct Done {
     pub text: String,
 }
 
-/// The notifications of a page with such a table: those a handler sends, and how each change ended.
-pub fn notifications<S: Send + Sync + 'static>() -> impl bails::Component<S> {
-    Notifications::new()
-        .feedback()
-        .on_topic(DONE, |_: &mut S, cx: &mut EventContext<'_>, done: Done| {
-            let level = if done.done { Level::Success } else { Level::Error };
-            cx.notify(level, done.text);
-            // The answer renders the notifications, and nothing else.
-            cx.keep_page();
-        })
+/// Shows how a change ended. A page with such a table subscribes to [`DONE`] with it.
+pub fn tell<S>(_page: &mut S, cx: &mut EventContext<'_>, done: Done) {
+    let level = if done.done { Level::Success } else { Level::Error };
+    cx.notify(level, done.text);
+    // The answer renders the notifications, and nothing else.
+    cx.keep_page();
 }
 
 /// Has `change` write to the store after the answer, since a row's action cannot wait for it. It gives whether it

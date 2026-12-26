@@ -3,9 +3,9 @@
 use antilia_widgets::NotifyExt;
 use bails::form::{Length, Level};
 use bails::{
-    Button, CheckBox, Component, ComponentExt, ComponentPath, Container, DataPage, Error, ErrorKind, EventContext,
-    FeedbackPanel, Form, Handle, InState, Label, Link, ListView, Loaded, PageContext, PageLink, Result, TextArea,
-    TextField, lens, template,
+    Button, CheckBox, Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext, FeedbackPanel,
+    Form, Handle, InState, Label, Link, ListView, Loaded, PageContext, PageLink, Result, TextArea, TextField, lens,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,7 @@ use crate::bell::{Bell, CHANGED, Changes};
 use crate::incidents::IncidentNote;
 use crate::pages::incidents::{IncidentsPage, NOTE_MAX, TITLE_MAX, state, when};
 use crate::pages::monitor::MonitorPage;
+use crate::pages::question::{Asking, question};
 use crate::pages::{Id, admin_layout, database, store, time};
 use crate::store::incidents::{ClosedByHand, NamedIncident};
 
@@ -23,8 +24,8 @@ struct IncidentView;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Editing {
     id: i64,
-    /// Whether they are asked if it is over.
-    closing: bool,
+    /// What they are asked.
+    asking: Asking<Question>,
     /// Whether the form of the title is shown, and what is in it.
     changing: bool,
     title: String,
@@ -34,8 +35,15 @@ pub struct Editing {
     /// The note they change, and its text.
     changed_note: Option<i64>,
     changed_text: String,
-    /// The note they are asked about.
-    deleting: Option<i64>,
+}
+
+/// What an administrator is asked about.
+#[derive(Serialize, Deserialize)]
+enum Question {
+    /// Whether the incident is over.
+    Close,
+    /// Whether to delete the note of this id.
+    Delete(i64),
 }
 
 pub struct Told {
@@ -80,7 +88,6 @@ impl DataPage for IncidentPage {
             layout: admin_layout(),
             all: PageLink::to::<IncidentsPage>(|_: &Shown| ()),
             incident: Container::new(incident_view::Incident {
-                messages: FeedbackPanel::of(&INCIDENT),
                 facts: Container::new(incident_view::incident::Facts {
                     title: Label::new(|page: &Shown| page.data().row.incident.title.clone()),
                     state: Label::new(|page: &Shown| state(&page.data().row.incident))
@@ -122,23 +129,11 @@ impl DataPage for IncidentPage {
                     })
                     .visible_when(|page: &Shown| !page.changing),
                     close: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                        page.closing = true;
-                        cx.add(&ACTIONS);
+                        let title = format!("Close {}?", page.data().row.incident.title);
+                        let text = "Is it over? It is not opened again.";
+                        page.asking.ask(cx, Question::Close, title, text, "Close the incident");
                     })
-                    .visible_when(|page: &Shown| can_close(page) && !page.closing),
-                    confirm: Container::new(incident_view::incident::actions::Confirm {
-                        yes: Link::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                            Box::pin(async move {
-                                let result = close(page, cx).await;
-                                answer(result, cx);
-                            })
-                        }),
-                        no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                            page.closing = false;
-                            cx.add(&ACTIONS);
-                        }),
-                    })
-                    .visible_when(|page: &Shown| can_close(page) && page.closing),
+                    .visible_when(can_close),
                 })
                 .handle(ACTIONS),
                 settings: Form::new(incident_view::incident::Settings {
@@ -189,31 +184,15 @@ impl DataPage for IncidentPage {
                                 change: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
                                     page.changed_text = of(page, id, |note| note.text.clone());
                                     page.changed_note = Some(id);
-                                    page.deleting = None;
                                     cx.add(&NOTES);
                                 }),
                                 delete: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                                    page.deleting = Some(id);
-                                    page.changed_note = None;
-                                    cx.add(&NOTES);
+                                    let text = "It cannot be brought back.";
+                                    let title = "Delete the note?".to_owned();
+                                    page.asking.ask(cx, Question::Delete(id), title, text, "Delete");
                                 }),
                             })
-                            .visible_when(move |page: &Shown| {
-                                page.changed_note != Some(id) && page.deleting != Some(id)
-                            }),
-                            confirm: Container::new(incident_view::incident::notes::rows::Confirm {
-                                yes: Link::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                                    Box::pin(async move {
-                                        let result = delete_note(page, cx).await;
-                                        answer(result, cx);
-                                    })
-                                }),
-                                no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                                    page.deleting = None;
-                                    cx.add(&NOTES);
-                                }),
-                            })
-                            .visible_when(move |page: &Shown| page.deleting == Some(id)),
+                            .visible_when(move |page: &Shown| page.changed_note != Some(id)),
                             form: Form::new(incident_view::incident::notes::rows::Form {
                                 messages: FeedbackPanel::within_parent(),
                                 note: TextArea::new(InState(lens!(Editing => changed_text)))
@@ -253,6 +232,15 @@ impl DataPage for IncidentPage {
                 }
             })
             .handle(INCIDENT),
+            question: question(InState(lens!(Editing => asking)), |page: &mut Shown, cx, asked| {
+                Box::pin(async move {
+                    let result = match asked {
+                        Question::Close => close(page, cx).await,
+                        Question::Delete(note) => delete_note(page, cx, note).await,
+                    };
+                    answer(result, cx);
+                })
+            }),
         })
     }
 }
@@ -274,15 +262,22 @@ fn can_close(page: &Shown) -> bool {
 
 /// What a handler did.
 enum Did {
-    /// Something changed: `INCIDENT` renders again, and the open pages are told.
-    Change,
+    /// Something changed, which this tells: `INCIDENT` renders again, and the open pages are told.
+    Change(&'static str),
+    /// Another did it before, or deleted what it was about, which this tells.
+    Nothing(&'static str),
     /// The incident is no longer there.
     Gone,
 }
 
 fn answer(result: Result<Did>, cx: &mut EventContext<'_>) {
     match result {
-        Ok(Did::Change) => {
+        Ok(Did::Nothing(why)) => {
+            cx.notify(Level::Warning, why);
+            cx.add(&INCIDENT);
+        }
+        Ok(Did::Change(what)) => {
+            cx.notify(Level::Success, what);
             if let Some(bell) = cx.extension::<Bell>() {
                 bell.changed();
             }
@@ -298,17 +293,18 @@ fn answer(result: Result<Did>, cx: &mut EventContext<'_>) {
     }
 }
 
-async fn close(page: &mut Shown, cx: &EventContext<'_>) -> Result<Did> {
-    page.closing = false;
+async fn close(page: &Shown, cx: &EventContext<'_>) -> Result<Did> {
     let closed = store(cx.extension())?
         .close_incident(page.id, crate::now())
         .await
         .map_err(database)?;
-    if let (ClosedByHand::Yes { alerted: true }, Some(bell)) = (closed, cx.extension::<Bell>()) {
+    let ClosedByHand::Yes { alerted } = closed else {
+        return Ok(Did::Nothing("The incident was closed meanwhile."));
+    };
+    if let (true, Some(bell)) = (alerted, cx.extension::<Bell>()) {
         bell.alerts_waiting();
     }
-    // Another closed it first, when it is not this one: the page shows it so.
-    Ok(Did::Change)
+    Ok(Did::Change("The incident is closed."))
 }
 
 async fn change(page: &mut Shown, cx: &EventContext<'_>) -> Result<Did> {
@@ -317,7 +313,11 @@ async fn change(page: &mut Shown, cx: &EventContext<'_>) -> Result<Did> {
         .await
         .map_err(database)?;
     page.changing = false;
-    Ok(if kept { Did::Change } else { Did::Gone })
+    Ok(if kept {
+        Did::Change("The incident was saved.")
+    } else {
+        Did::Gone
+    })
 }
 
 async fn add_note(page: &mut Shown, cx: &EventContext<'_>) -> Result<Did> {
@@ -326,30 +326,35 @@ async fn add_note(page: &mut Shown, cx: &EventContext<'_>) -> Result<Did> {
         .await
         .map_err(database)?;
     page.note.clear();
-    Ok(if kept { Did::Change } else { Did::Gone })
+    Ok(if kept {
+        Did::Change("The note was added.")
+    } else {
+        Did::Gone
+    })
 }
 
-async fn change_note(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<Did> {
+async fn change_note(page: &mut Shown, cx: &EventContext<'_>) -> Result<Did> {
     let Some(id) = page.changed_note.take() else {
-        return Ok(Did::Change);
+        return Ok(Did::Nothing("No note was being changed."));
     };
     let kept = store(cx.extension())?
         .change_incident_note(page.id, id, &page.changed_text)
         .await
         .map_err(database)?;
-    // For the panel on top: the note's own form is gone with it.
-    if !kept && let Ok(incident) = ComponentPath::parse("incident") {
-        cx.message_for(incident, Level::Warning, "The note was deleted meanwhile.");
-    }
-    Ok(Did::Change)
+    Ok(if kept {
+        Did::Change("The note was saved.")
+    } else {
+        Did::Nothing("The note was deleted meanwhile.")
+    })
 }
 
-async fn delete_note(page: &mut Shown, cx: &EventContext<'_>) -> Result<Did> {
-    if let Some(id) = page.deleting.take() {
-        store(cx.extension())?
-            .delete_incident_note(page.id, id)
-            .await
-            .map_err(database)?;
+async fn delete_note(page: &mut Shown, cx: &EventContext<'_>, id: i64) -> Result<Did> {
+    store(cx.extension())?
+        .delete_incident_note(page.id, id)
+        .await
+        .map_err(database)?;
+    if page.changed_note == Some(id) {
+        page.changed_note = None;
     }
-    Ok(Did::Change)
+    Ok(Did::Change("The note was deleted."))
 }

@@ -1,11 +1,10 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Incidents · Antilia Status</title></bails:head>
 <h1>Incidents</h1>
-<div bails:id="messages"></div>
 <div bails:id="opening">
 <p><a href="#" class="button main" bails:id="write">Open an incident</a></p>
 <form bails:id="form" class="card incident-form">
-<ul bails:id="messages" class="incident-messages"></ul>
+<ul bails:id="messages" class="bails-feedback"></ul>
 <label>Title <input type="text" bails:id="title"></label>
 <label>Monitor <select bails:id="monitor"></select></label>
 <label>First note, for your users <textarea bails:id="note" rows="4"></textarea></label>

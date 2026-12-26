@@ -205,7 +205,7 @@ async fn a_job_is_given_an_address_to_call_and_another_one_when_asked() {
     let first = site.store.monitor(1).await.unwrap().unwrap().report_key.unwrap();
     tester
         .assert_page::<MonitorFormPage>()
-        .assert_feedback("saved", &["Backup was added."])
+        .assert_contains("Backup was added.")
         .assert_contains(&first);
 
     tester.click("call:renew").await;
@@ -276,7 +276,7 @@ async fn a_monitor_is_paused_resumed_and_deleted_in_the_list() {
     let data = serde_json::to_string(&done).unwrap();
     let topic = DONE;
     let pushed = [("topic", topic.as_str()), ("data", data.as_str())];
-    tester.fire_with("messages", PUSH_EVENT, &pushed).await;
+    tester.fire_with("list", PUSH_EVENT, &pushed).await;
     tester.assert_contains("Shop is paused.");
 
     tester.start::<MonitorsPage>(()).await;
