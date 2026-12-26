@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use tokio::time::timeout;
 
+use crate::checks::http::Tls;
 use crate::checks::reach::Policy;
 use crate::monitor::{Kind, Monitor};
 use crate::now;
@@ -63,6 +64,7 @@ impl CheckResult {
 #[derive(Clone, Debug, Default)]
 pub struct Checker {
     pub policy: Policy,
+    pub tls: Tls,
 }
 
 impl Checker {
@@ -72,7 +74,7 @@ impl Checker {
         let limit = Duration::from_secs(monitor.timeout_s.into());
         let check = async {
             match monitor.kind {
-                Kind::Http => http::check(&self.policy, monitor, checked_at).await,
+                Kind::Http => http::check(&self.policy, &self.tls, monitor, checked_at).await,
                 Kind::Tcp => tcp::check(&self.policy, monitor, checked_at).await,
                 Kind::Dns => dns::check(monitor, checked_at).await,
                 Kind::Report => CheckResult::down(checked_at, "A job that reports is not asked."),
