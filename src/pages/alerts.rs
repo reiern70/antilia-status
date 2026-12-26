@@ -87,9 +87,17 @@ impl DataPage for AlertsPage {
             emails: ListView::new(
                 |page: &Shown| page.data().emails.iter().map(|channel| channel.id).collect::<Vec<_>>(),
                 |id: i64| alerts_view::Emails {
-                    name: Label::new(move |page: &Shown| email_of(page, id).map(|channel| channel.name.clone())),
+                    name: Label::new(move |page: &Shown| {
+                        email_of(page, id)
+                            .map(|channel| channel.name.clone())
+                            .unwrap_or_default()
+                    }),
                     off: Container::empty().visible_when(move |page: &Shown| !is_on(page, id)),
-                    address: Label::new(move |page: &Shown| email_of(page, id).map(|channel| channel.target.clone())),
+                    address: Label::new(move |page: &Shown| {
+                        email_of(page, id)
+                            .map(|channel| channel.target.clone())
+                            .unwrap_or_default()
+                    }),
                     test: Link::new_async(move |page: &mut Shown, cx: &mut EventContext<'_>| {
                         change(page, cx, id, Change::Test)
                     }),
@@ -164,15 +172,21 @@ impl DataPage for AlertsPage {
                         .collect::<Vec<_>>()
                 },
                 |id: i64| alerts_view::Deliveries {
-                    about: Label::new(move |page: &Shown| delivery(page, id).map(|told| told.about.clone())),
-                    event: Label::new(move |page: &Shown| {
-                        delivery(page, id).map(|told| match told.event {
-                            IncidentEvent::Opened => "opened",
-                            IncidentEvent::Closed => "closed",
-                        })
+                    about: Label::new(move |page: &Shown| {
+                        delivery(page, id).map(|told| told.about.clone()).unwrap_or_default()
                     }),
-                    channel: Label::new(move |page: &Shown| delivery(page, id).map(|told| told.channel.clone())),
-                    outcome: Label::new(move |page: &Shown| delivery(page, id).map(outcome)),
+                    event: Label::new(move |page: &Shown| {
+                        delivery(page, id)
+                            .map(|told| match told.event {
+                                IncidentEvent::Opened => "opened",
+                                IncidentEvent::Closed => "closed",
+                            })
+                            .unwrap_or_default()
+                    }),
+                    channel: Label::new(move |page: &Shown| {
+                        delivery(page, id).map(|told| told.channel.clone()).unwrap_or_default()
+                    }),
+                    outcome: Label::new(move |page: &Shown| delivery(page, id).map(outcome).unwrap_or_default()),
                 },
             ),
         })
