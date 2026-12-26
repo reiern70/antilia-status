@@ -8,6 +8,7 @@ mod incidents;
 mod maintenance;
 mod monitors;
 mod results;
+mod steps;
 mod users;
 
 use std::path::Path;
