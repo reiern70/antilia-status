@@ -19,12 +19,13 @@ program to host yourself, written in Rust with [Bails](https://github.com/reiern
 - **Planned maintenance**: once or repeated, during which a failure opens no incident and sends no alert.
 - **Status page**: public, with the monitors you choose, their last 90 days, the incidents and the maintenance.
 - **Administration**: behind a login, with one administrator.
-- **Private networks**: the checks and the webhooks reach none, unless you allow it.
+- **Private networks**: the checks and the webhooks reach none, unless you allow it. A plugin that is a program makes its
+  own connections, which nothing holds.
 - **Hosting**: one binary and one folder for its SQLite files, or a Docker image you build.
 
 ## Later
 
-PostgreSQL, ping, several users with roles, an API, translations.
+PostgreSQL, ping, several users with roles, an API, translations, plugins in WebAssembly.
 
 ## License
 
