@@ -1,0 +1,43 @@
+/* The names every page uses. A page adds its own rules under a comment with its name, at the end. */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#f6f7f5, #0f1a20);
+  --card: light-dark(#ffffff, #16252d);
+  --ink: light-dark(#13262f, #e4ecee);
+  --soft: light-dark(#53666f, #9db0b8);
+  --line: light-dark(#d5dcdb, #2a3d47);
+  --sea: light-dark(#0b6074, #6cc3d5);
+  --up: light-dark(#1b7f5c, #4fc08d);
+  --partial: light-dark(#a86400, #e5a83b);
+  --down: light-dark(#b3261e, #ff8a7a);
+  --none: light-dark(#c3cccd, #3c505a);
+  --planned: light-dark(#5a5fb0, #a3a8f0);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+main { max-width: 68rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+main.public { max-width: 48rem; }
+h1 { font-size: 1.5rem; line-height: 1.2; margin: 0 0 1rem; }
+a { color: var(--sea); }
+:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+
+.bar { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding: .75rem 1rem; border-bottom: 1px solid var(--line); background: var(--card); }
+.bar nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; padding: 1rem; }
+.soft { color: var(--soft); }
+.figure { font-variant-numeric: tabular-nums; }
+
+/* States, as text and as the fill of a chart. */
+.up { color: var(--up); fill: var(--up); }
+.partial { color: var(--partial); fill: var(--partial); }
+.down { color: var(--down); fill: var(--down); }
+.none { color: var(--soft); fill: var(--none); }
+.planned { color: var(--planned); fill: var(--planned); }

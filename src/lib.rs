@@ -1,0 +1,54 @@
+//! Antilia Status: watches sites and services, tells when one stops answering, and shows how they are.
+//!
+//! The [`scheduler`] takes the monitors that are due from the [`store`], has each [checked](checks), and records the
+//! result. Recording it also opens and closes [`incidents`] and writes the [`alerts`] to send, all in one transaction.
+//! The [`pages`] read the store, and the [`bell`] tells the open ones that something changed.
+
+pub mod alerts;
+pub mod bell;
+pub mod chart;
+pub mod checks;
+pub mod config;
+pub mod figures;
+pub mod incidents;
+pub mod maintenance;
+pub mod monitor;
+pub mod pages;
+pub mod reports;
+pub mod scheduler;
+pub mod store;
+
+use bails::form::FormTextsExt;
+use bails::{App, AppBuilder, Texts};
+
+use crate::bell::Bell;
+use crate::store::Store;
+
+/// The time now, in milliseconds since the Unix epoch, as the database keeps every time.
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// The application over `store`, whose pages ring `bell` when they change something. The caller sets its mode.
+pub fn app(store: Store, bell: Bell) -> AppBuilder {
+    let texts = Texts::builder()
+        .form_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts read");
+    App::builder()
+        .mount::<pages::status::StatusPage>("/")
+        .mount::<pages::sign_in::SignInPage>("/sign-in")
+        .mount::<pages::account::AccountPage>("/admin/account")
+        .mount::<pages::dashboard::DashboardPage>("/admin")
+        .mount::<pages::monitors::MonitorsPage>("/admin/monitors")
+        .mount::<pages::monitor_form::MonitorFormPage>("/admin/monitors/edit")
+        .mount::<pages::monitor::MonitorPage>("/admin/monitors/{id}")
+        .mount::<pages::incidents::IncidentsPage>("/admin/incidents")
+        .mount::<pages::incident::IncidentPage>("/admin/incidents/{id}")
+        .mount::<pages::maintenance::MaintenancePage>("/admin/maintenance")
+        .mount::<pages::alerts::AlertsPage>("/admin/alerts")
+        .extension(store)
+        .extension(bell)
+        .texts(texts)
+}
