@@ -113,6 +113,8 @@ CREATE TABLE blind (
 );
 
 CREATE UNIQUE INDEX blind_now ON blind (monitor_id) WHERE ended_at IS NULL;
+-- For the deletion of a monitor, which looks for all of them.
+CREATE INDEX blind_of_monitor ON blind (monitor_id);
 
 -- Where alerts go.
 CREATE TABLE channel (
@@ -147,6 +149,7 @@ CREATE TABLE delivery (
 
 -- For the end of an incident, which looks for its alerts.
 CREATE INDEX delivery_of_incident ON delivery (incident_id);
+CREATE INDEX delivery_of_blind ON delivery (blind_id);
 CREATE INDEX delivery_waiting ON delivery (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
 
 CREATE TABLE maintenance (

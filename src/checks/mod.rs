@@ -9,8 +9,10 @@ pub mod http;
 pub mod reach;
 pub mod tcp;
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use rustls::crypto::CryptoProvider;
 use tokio::time::timeout;
 
@@ -71,6 +73,9 @@ pub fn tls_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+/// What is told of a plugin that panicked.
+pub const PLUGIN_FAILED: &str = "The plugin failed.";
+
 /// Makes the checks. Clones share what it keeps.
 #[derive(Clone, Debug, Default)]
 pub struct Checker {
@@ -80,8 +85,22 @@ pub struct Checker {
 }
 
 impl Checker {
-    /// Checks `monitor` once, within its time limit, with the settings its plugin declares now.
+    /// Checks `monitor` once, within its time limit, with the settings its plugin declares now. A plugin that panics is
+    /// one that cannot check: the other monitors go on, and this one is tried again when it is due.
     pub async fn check(&self, monitor: &Monitor) -> Outcome {
+        let made = AssertUnwindSafe(self.check_or_panic(monitor)).catch_unwind().await;
+        made.unwrap_or_else(|_| {
+            // What it said, and where, was written by the panic itself. It may hold a secret, so it goes nowhere else.
+            tracing::error!(
+                "the plugin “{}” panicked as it checked monitor {}",
+                monitor.kind,
+                monitor.id
+            );
+            Outcome::CannotCheck(PLUGIN_FAILED.into())
+        })
+    }
+
+    async fn check_or_panic(&self, monitor: &Monitor) -> Outcome {
         let checked_at = now();
         let Some(plugin) = self.plugins.get(&monitor.kind) else {
             return Outcome::CannotCheck(format!("The plugin “{}” is not there.", monitor.kind));

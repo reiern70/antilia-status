@@ -3,6 +3,7 @@
 //! What it checks is kept with a new monitor and never changes, as its history would tell of two things. The fields of
 //! its settings are made from what its plugin declares: this page knows no plugin.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use bails::form::{Length, Level, Range, ValidationError};
@@ -14,7 +15,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::bell::Bell;
-use crate::checks::{CheckResult, Checker};
+use crate::checks::{CheckResult, Checker, PLUGIN_FAILED};
 use crate::monitor::{Monitor, Unreadable};
 use crate::pages::monitors::MonitorsPage;
 use crate::pages::{admin_layout, database, plugins, store, time};
@@ -474,7 +475,8 @@ fn one_line(text: &str) -> Result<(), ValidationError> {
 fn settings_together(page: &Shown) -> Result<(), ValidationError> {
     let monitor = &page.monitor;
     if let Some(plugin) = &page.data().plugin
-        && let Err(wrong) = plugin.judge(&monitor.settings)
+        && let Err(wrong) = catch_unwind(AssertUnwindSafe(|| plugin.judge(&monitor.settings)))
+            .map_err(|_| ValidationError::text(PLUGIN_FAILED))?
     {
         return Err(ValidationError::text(wrong.text).at_place(place_of(&wrong.setting)));
     }
