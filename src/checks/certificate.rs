@@ -121,25 +121,17 @@ mod tests {
     use rcgen::{
         BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, date_time_ymd,
     };
-    use rustls::crypto::CryptoProvider;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
     use rustls::{ClientConfig, RootCertStore, ServerConfig};
     use tokio::io::AsyncWriteExt;
     use tokio_rustls::{TlsAcceptor, TlsConnector};
 
     use super::*;
+    use crate::checks::tls_provider;
 
     /// 1 January 2020 and 2090, in milliseconds.
     const Y2020: i64 = 1_577_836_800_000;
     const Y2090: i64 = 3_786_912_000_000;
-
-    #[expect(
-        deprecated,
-        reason = "ring has no post-quantum algorithms, which these tests do not need"
-    )]
-    fn provider() -> Arc<CryptoProvider> {
-        Arc::new(rustls::crypto::ring::default_provider())
-    }
 
     /// The certificate and the key of an authority called `name`.
     fn authority(name: &str) -> (CertificateDer<'static>, Issuer<'static, KeyPair>) {
@@ -164,7 +156,7 @@ mod tests {
         let (root, issuer) = authority("Ours");
         let key = KeyPair::generate().unwrap();
         let certificate = params.signed_by(&key, &issuer).unwrap().der().clone();
-        let server = ServerConfig::builder_with_provider(provider())
+        let server = ServerConfig::builder_with_provider(tls_provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
@@ -172,7 +164,7 @@ mod tests {
             .unwrap();
         let mut roots = RootCertStore::empty();
         roots.add(if trusted { root } else { authority("Another").0 }).unwrap();
-        let client = ClientConfig::builder_with_provider(provider())
+        let client = ClientConfig::builder_with_provider(tls_provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)
@@ -195,7 +187,7 @@ mod tests {
 
     /// The error of a client that `answer` is sent to, whereupon the connection closes.
     async fn answered(answer: &[u8]) -> io::Error {
-        let client = ClientConfig::builder_with_provider(provider())
+        let client = ClientConfig::builder_with_provider(tls_provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(RootCertStore::empty())
