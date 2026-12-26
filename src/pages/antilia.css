@@ -57,6 +57,41 @@ a { color: var(--sea); }
 .status footer { margin-top: 2.5rem; font-size: .875rem; }
 .days { display: block; width: 100%; height: 2rem; margin: .5rem 0 .25rem; }
 .ends { display: flex; justify-content: space-between; font-size: .875rem; }
+/* The list of the monitors and their form. */
+.button { display: inline-block; padding: .4rem .8rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--card); color: var(--ink); font: inherit; text-decoration: none; cursor: pointer; }
+.button:hover { border-color: var(--sea); }
+.button.main { border-color: var(--sea); background: var(--sea); color: var(--paper); }
+.button.danger { border-color: var(--down); color: var(--down); }
+summary.button { list-style: none; }
+summary.button::-webkit-details-marker { display: none; }
+.bails-feedback { list-style: none; margin: 0; padding: 0; }
+.bails-feedback li { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .25rem solid var(--line); background: var(--card); overflow-wrap: anywhere; }
+.bails-feedback .bails-feedback-success { border-color: var(--up); }
+.bails-feedback .bails-feedback-warning { border-color: var(--partial); }
+.bails-feedback .bails-feedback-error { border-color: var(--down); }
+.monitors-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .75rem; margin-bottom: 1rem; }
+.monitors-tools input, .monitor-form input:not([type="checkbox"]), .monitor-form select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: .375rem; padding: .4rem .6rem; }
+.monitors { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.monitors li { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; gap: .5rem 1rem; align-items: start; }
+.monitors p { margin: 0; }
+.monitors-what, .monitor-call code { overflow-wrap: anywhere; }
+.monitors-what .soft, .monitors-state .soft { display: block; }
+.monitors-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: start; }
+.monitors-actions details[open] { flex-basis: 100%; }
+.monitors-actions details p { padding-top: .5rem; max-width: 20rem; }
+.monitor-kinds { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.monitor-call { max-width: 40rem; margin-bottom: 1rem; }
+.monitor-call h2 { font-size: 1.1rem; margin: 0; }
+.monitor-form { max-width: 40rem; }
+.monitor-form fieldset { margin: 0 0 1rem; min-width: 0; }
+.monitor-form legend { font-weight: 600; padding: 0 .25rem; }
+.monitor-form label { display: block; }
+.monitor-form input:not([type="checkbox"]), .monitor-form select { display: block; width: 100%; margin-top: .25rem; }
+.monitor-form small { color: var(--soft); }
+.monitor-form .bails-invalid { border-color: var(--down); }
+@media (max-width: 45rem) {
+  .monitors li { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Maintenance */
 .maintenance-list { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
