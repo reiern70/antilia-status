@@ -8,6 +8,7 @@
 
 pub mod settings;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::io;
 use std::net::IpAddr;
@@ -230,8 +231,17 @@ impl Plugins {
         ])
     }
 
-    /// These `plugins`, each with an id of its own.
+    /// These `plugins`.
+    ///
+    /// # Panics
+    ///
+    /// When two have the same id: one would hide the other.
     pub fn of(plugins: Vec<Arc<dyn Plugin>>) -> Self {
+        let mut ids = HashSet::new();
+        for plugin in &plugins {
+            let id = plugin.about().id.as_str();
+            assert!(ids.insert(id), "two plugins have the id “{id}”");
+        }
         Self(plugins.into())
     }
 
@@ -281,10 +291,14 @@ mod tests {
     use super::*;
 
     #[test]
+    #[should_panic(expected = "two plugins have the id “report”")]
+    fn no_plugin_hides_another() {
+        Plugins::of(vec![Arc::new(Report::default()), Arc::new(Report::default())]);
+    }
+
+    #[test]
     fn what_is_compiled_in_is_well_declared() {
         let plugins = Plugins::built_in();
-        let ids: BTreeSet<&str> = plugins.iter().map(|plugin| plugin.about().id.as_str()).collect();
-        assert_eq!(ids.len(), plugins.iter().count());
         for plugin in plugins.iter() {
             let about = plugin.about();
             let settings: BTreeSet<&str> = about.settings.iter().map(|one| one.id.as_str()).collect();

@@ -126,7 +126,7 @@ Reading them so writes nothing, so the monitor keeps its revision, its history a
 
 ## A monitor that cannot be checked
 
-Its plugin is not there, its settings no longer fit, or a program broke. Then no result is written: no failure is
+Its plugin is not there or panicked, its settings no longer fit, or a program broke. Then no result is written: no failure is
 counted, no incident opens or closes, and the uptime has a gap. The state is a new one, "Cannot be
 checked", with the reason, for the administrator. The dashboard counts it apart, since a monitor that watches nothing
 must be seen. The public page says what it says of a monitor without a result. An incident that was open stays open:

@@ -212,3 +212,80 @@ async fn a_value_of_another_type_than_declared_now_is_written_anew() {
     assert_eq!(saved.settings.get("gone"), None);
     assert_eq!(saved.address, "the red die");
 }
+
+/// Panics where it is told to.
+struct Broken(About);
+
+impl Plugin for Broken {
+    fn about(&self) -> &About {
+        &self.0
+    }
+
+    fn address(&self, _: &Settings) -> String {
+        "nowhere".into()
+    }
+
+    fn judge(&self, settings: &Settings) -> Result<(), Wrong> {
+        assert_ne!(settings.text("label"), "judge", "a secret");
+        Ok(())
+    }
+
+    fn check<'a>(&'a self, asked: Asked<'a>) -> BoxFuture<'a, Outcome> {
+        let at = asked.settings.text("label");
+        assert_ne!(at, "before", "a secret");
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            panic!("a secret of {at}");
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_that_panics_cannot_check_and_is_tried_again() {
+    let mut about = Die::new().0;
+    about.settings.truncate(1);
+    let checker = Checker {
+        plugins: Plugins::of(vec![Arc::new(Broken(about))]),
+        ..Checker::default()
+    };
+    let mut site = Site::with(checker.clone()).await;
+    let mut ids = Vec::new();
+    for at in ["judge", "before", "after"] {
+        let mut broken = monitor(at, "tcp", "example.com:1");
+        broken.kind = "die".into();
+        broken.settings = Settings::default().with("label", at);
+        assert_eq!(
+            checker.check(&broken).await,
+            Outcome::CannotCheck("The plugin failed.".into()),
+            "{at}"
+        );
+        ids.push(site.store.add_monitor(&broken).await.unwrap());
+    }
+
+    let scheduler = tokio::spawn(scheduler::check_monitors(
+        site.store.clone(),
+        checker,
+        site.bell.clone(),
+    ));
+    let planned = async {
+        for id in &ids {
+            loop {
+                let known = site.store.state(*id).await.unwrap().unwrap();
+                if known.cannot_check_in_row > 0 {
+                    assert!(known.next_check_at > antilia_status::now());
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), planned)
+        .await
+        .expect("each is planned again");
+    scheduler.abort();
+
+    let tester = &mut site.tester;
+    tester.start::<MonitorFormPage>(change(ids[0])).await;
+    tester.form("form").submit_with("save").await;
+    tester.assert_feedback("form:messages", &["The plugin failed."]);
+}
