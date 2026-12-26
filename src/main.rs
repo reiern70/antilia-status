@@ -12,8 +12,9 @@ use antilia_status::alerts::queue;
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
 use antilia_status::config::{DataFolder, Settings};
+use antilia_status::login;
 use antilia_status::scheduler;
-use antilia_status::store::Store;
+use antilia_status::store::{self, Store};
 use axum::Router;
 use axum::http::StatusCode;
 use axum::http::header::CACHE_CONTROL;
@@ -103,30 +104,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
         tracing::warn!("{name} is not a setting, and changes nothing");
     }
 
-    only_this_machine(&settings)?;
     let listener = TcpListener::bind(settings.listen)
         .await
         .map_err(|error| format!("ANTILIA_LISTEN: {}: {error}", settings.listen))?;
-    serve(&settings, Mode::Development, listener, stop).await
-}
-
-/// Refuses to be reached by others until there is a login: whoever opens the pages may change the monitors, and has this
-/// machine connect where they say. Issue #16 deletes this, and has [`run`] serve in [`Mode::Production`].
-fn only_this_machine(settings: &Settings) -> Result<(), String> {
-    if !settings.listen.ip().is_loopback() {
-        return Err("ANTILIA_LISTEN: only this machine may reach it, as 127.0.0.1:3000, until there is a login".into());
-    }
-    if settings.public_url.scheme() == "https" {
-        return Err("ANTILIA_PUBLIC_URL: only this machine may reach it, until there is a login".into());
-    }
-    Ok(())
+    serve(&settings, listener, stop).await
 }
 
 /// Checks the monitors and answers on `listener` until `stop` is ready, or until a background task ends, which is an
 /// error: whoever started the program starts it again, rather than have it answer without checking anything.
 async fn serve(
     settings: &Settings,
-    mode: Mode,
     listener: TcpListener,
     stop: impl Future<Output = ()>,
 ) -> Result<(), Box<dyn Error>> {
@@ -136,6 +123,13 @@ async fn serve(
     let store = Store::open(&path)
         .await
         .map_err(|error| format!("the database {} could not be opened: {error}", path.display()))?;
+    if let Some(file) = login::offer_setup(&store, &path).await? {
+        tracing::info!(
+            "there is no administrator yet: create one at {}/sign-in, with the code in {}",
+            settings.origin(),
+            file.display()
+        );
+    }
     let path = folder.sessions()?;
     let sessions = open_sessions(&path)
         .await
@@ -144,9 +138,10 @@ async fn serve(
     let bell = Bell::default();
     let checker = Checker {
         policy: settings.policy.clone(),
+        ..Checker::default()
     };
     let app = antilia_status::app(store.clone(), bell.clone(), checker.clone())
-        .mode(mode)
+        .mode(Mode::Production)
         .secret(secret)
         .session_store(sessions.sessions())
         .store(sessions.clone())
@@ -156,6 +151,7 @@ async fn serve(
     let mut tasks = JoinSet::new();
     tasks.spawn(queue::send_alerts(store.clone(), checker.clone(), bell.clone()));
     tasks.spawn(scheduler::check_monitors(store.clone(), checker, bell.clone()));
+    tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));
     let cleanup = sessions.spawn_cleanup(Duration::from_secs(60));
 
@@ -299,13 +295,11 @@ mod tests {
         answer.to_ascii_lowercase()
     }
 
-    /// Serves with `settings` in production while `during` asks.
+    /// Serves with `settings` while `during` asks.
     async fn while_serving<F: Future<Output = ()>>(settings: &Settings, during: impl FnOnce(SocketAddr) -> F) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        serve(settings, Mode::Production, listener, during(address))
-            .await
-            .unwrap();
+        serve(settings, listener, during(address)).await.unwrap();
     }
 
     #[tokio::test]
@@ -330,6 +324,10 @@ mod tests {
                 "{secure}"
             );
             assert!(secure.contains("content-security-policy: "), "{secure}");
+
+            let admin = ask(address, "/admin", "x-forwarded-proto: https\r\n").await;
+            assert!(admin.starts_with("http/1.1 30"), "{admin}");
+            assert!(admin.contains("/sign-in"), "{admin}");
 
             let health = ask(address, HEALTH, "").await;
             assert!(health.starts_with("http/1.1 200"), "{health}");
@@ -365,15 +363,5 @@ mod tests {
             health(store).await.into_response().status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
-    }
-
-    #[test]
-    fn nobody_else_reaches_it_without_a_login() {
-        let folder = Path::new("data");
-        let https = ("ANTILIA_PUBLIC_URL", "https://status.example.com");
-        let local = ("ANTILIA_PUBLIC_URL", "http://localhost:3000");
-        assert!(only_this_machine(&settings(folder, &[])).is_ok());
-        assert!(only_this_machine(&settings(folder, &[https])).is_err());
-        assert!(only_this_machine(&settings(folder, &[local, ("ANTILIA_LISTEN", "0.0.0.0:3000")])).is_err());
     }
 }

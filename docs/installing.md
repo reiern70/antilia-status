@@ -1,7 +1,6 @@
 # Installing Antilia Status
 
-**There is no release yet, and no login: until there is one, the program refuses to be reached from other machines, so it
-listens on `127.0.0.1` and takes no `https://` address. What is below about a proxy works once the login is in.**
+There is no release yet: build it from the repository.
 
 One program and one folder. A proxy in front of it, such as [Caddy](https://caddyserver.com), answers over HTTPS and
 passes the requests on.
@@ -28,6 +27,12 @@ program as it starts, with its name.
   `169.254.x.x`, and those where clouds tell their machines secrets are opened only one by one, by exactly that address,
   never by a network that holds them, not even `0.0.0.0/0`.
 - Give a file that holds the secret the mode 600.
+
+## The first administrator
+
+While there is none, each start writes a new code into the file `antilia-status.db.setup-code` of the data folder, which
+only the program's user reads, and the log tells where. Open `/sign-in`, give the code, and choose a name and a password.
+The file is deleted at the first start after that, and its code is worth nothing before.
 
 ## The binary
 
@@ -123,7 +128,23 @@ networks:
           ip_range: 172.30.0.8/29
 ```
 
-The proxy has an address of its own there, outside the range Docker gives the others from, so that the program knows it.
+The image has no shell to read the code of the first administrator with, so copy the file out:
+
+```sh
+docker compose cp antilia-status:/data/antilia-status.db.setup-code setup-code
+```
+
+With `docker run`, it is `docker cp`, with the container's name.
+
+To try it on your own machine, without a proxy:
+
+```sh
+docker run --name status --volume status:/data --publish 127.0.0.1:3000:3000 \
+  --env ANTILIA_PUBLIC_URL=http://localhost:3000 antilia-status
+```
+
+In the Compose file the proxy has an address of its own, outside the range
+Docker gives the others from, so that the program knows it.
 
 ## Health
 
