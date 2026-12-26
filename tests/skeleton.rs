@@ -25,6 +25,8 @@ async fn every_page_opens() {
         site.tester
             .assert_status(StatusCode::OK)
             .assert_contains(&format!("<h1>{title}</h1>"));
+        // The browser takes the first title, so a layout has none.
+        assert_eq!(site.tester.html().matches("<title>").count(), 1, "{url}");
     }
 }
 
