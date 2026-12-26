@@ -583,3 +583,44 @@ echo "{{\"up\": true, \"status\": 200}}"; else echo "{{\"up\": false, \"reason\"
     };
     assert!(found.up, "{found:?}");
 }
+
+#[tokio::test]
+async fn a_form_opened_before_the_program_is_there_loses_no_setting() {
+    let folder = folder();
+    let described = folder.path().join("described");
+    let script = format!(
+        "#!/bin/sh\nwhile ! [ -e {} ]; do sleep 0.02; done\ncat <<'END'\n{DESCRIBED}\nEND\n",
+        described.display()
+    );
+    install(folder.path(), "late.sh", &script);
+    let checker = checker(folder.path());
+    let programs = checker.plugins.programs().clone();
+    let program = programs.get("program-late").unwrap();
+    let mut site = Site::with(checker.clone()).await;
+    let mut late = monitor_of("program-late");
+    late.address = "at here".into();
+    // Without a secret, nothing is there that must be written again.
+    late.settings.set("key", "");
+    let id = site.store.add_monitor(&late).await.unwrap();
+
+    let tester = &mut site.tester;
+    tester
+        .start::<MonitorFormPage>(MonitorFormParams {
+            id: Some(id),
+            kind: None,
+        })
+        .await;
+    tester
+        .assert_visible("form:gone")
+        .assert_contains("has not described itself yet");
+    fs::write(&described, "").unwrap();
+    assert!(program.describe().await.is_ok());
+
+    tester.form("form").fill("name", "Other").submit_with("save").await;
+    let saved = site.store.monitor(id).await.unwrap().unwrap();
+    assert_eq!(
+        (saved.settings, saved.address.as_str()),
+        (late.settings.clone(), "at here")
+    );
+    assert_eq!(saved.name, "Other");
+}
