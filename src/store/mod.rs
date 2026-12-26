@@ -9,6 +9,9 @@ mod maintenance;
 mod monitors;
 mod results;
 mod users;
+mod webhooks;
+
+pub use channels::{Delivery, Waiting};
 
 use std::path::Path;
 use std::time::Duration;

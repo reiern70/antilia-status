@@ -149,7 +149,12 @@ async fn serve(
     let app = at_public_address(app, settings).build();
 
     let mut tasks = JoinSet::new();
-    tasks.spawn(queue::send_alerts(store.clone(), checker.clone(), bell.clone()));
+    tasks.spawn(queue::send_alerts(
+        store.clone(),
+        checker.clone(),
+        bell.clone(),
+        settings.origin(),
+    ));
     tasks.spawn(scheduler::check_monitors(store.clone(), checker, bell.clone()));
     tasks.spawn(store::remove_old_history(store.clone(), store::Keep::default()));
     tasks.spawn(scheduler::tell_pages(app.pusher(), bell));

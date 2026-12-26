@@ -40,4 +40,6 @@ pub struct Alert {
     pub monitor: Option<String>,
     /// Whether an administrator asked for it, to try the channel: it is of no incident.
     pub test: bool,
+    /// The administrator's page of the incident; `None` for a test.
+    pub link: Option<String>,
 }

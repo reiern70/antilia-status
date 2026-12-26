@@ -1,0 +1,15 @@
+<bails:extend layout="admin.html">
+<bails:head><title>Webhook · Antilia Status</title></bails:head>
+<h1 bails:id="title">New webhook</h1>
+<ul class="webhook-messages" role="alert" bails:id="messages"></ul>
+<form class="card webhook-form" bails:id="form">
+<p><label>Name <input type="text" bails:id="name"></label></p>
+<p><label>Address <input type="url" autocomplete="off" placeholder="https://example.com/alerts" bails:id="target"></label></p>
+<p><label>Secret <input type="password" autocomplete="new-password" aria-describedby="secret-help"
+bails:id="secret"></label></p>
+<p class="soft" id="secret-help">It signs each alert, so give it to the receiver too. At least 16 characters; <code>openssl
+rand -hex 32</code> makes a good one. <span bails:id="keep">It is not shown again: leave it empty to keep the one it
+has.</span></p>
+<p><button bails:id="save">Save</button> <a bails:id="cancel">Cancel</a></p>
+</form>
+</bails:extend>
