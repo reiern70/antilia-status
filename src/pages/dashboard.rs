@@ -196,6 +196,7 @@ impl DataPage for DashboardPage {
             layout: admin_layout(),
             board: Container::new(BoardView {
                 totals: Label::new(|page: &View| totals(page.data()))
+                    .with_markup_id()
                     .visible_when(|page: &View| !page.data().order.is_empty()),
                 empty: Container::new(board::Empty {
                     add: PageLink::to::<MonitorsPage>(|_: &View| ()),
