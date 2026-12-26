@@ -76,6 +76,8 @@ input:not([type="checkbox"], [type="radio"]), select, textarea { max-width: 100%
 .table-of table.ant-data-table { width: 100%; background: var(--card); border: 1px solid var(--line); border-collapse: collapse; }
 .table-of table.ant-data-table > thead > tr > th { background: var(--card); color: var(--soft); font-weight: 400; font-size: .875rem; text-align: left; }
 .table-of table.ant-data-table :is(th, td) { padding: .5rem .75rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+/* A short word is not broken to make room for a longer cell. */
+.table-of table.ant-data-table :is(th, td.short), .table-of .button { overflow-wrap: normal; }
 .table-of td.figure { white-space: nowrap; }
 .row-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 @media (max-width: 45rem) {
