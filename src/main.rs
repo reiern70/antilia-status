@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use antilia_status::alerts::queue;
 use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
+use antilia_status::login;
 use antilia_status::scheduler;
 use antilia_status::store::Store;
 use axum::Router;
@@ -37,6 +38,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let store = Store::open(&path)
         .await
         .map_err(|error| format!("the database {} could not be opened: {error}", path.display()))?;
+
+    if let Some(file) = login::offer_setup(&store, &path).await? {
+        tracing::info!(
+            "there is no administrator yet: create one at /sign-in, with the code in {}",
+            file.display()
+        );
+    }
 
     let bell = Bell::default();
     let checker = Checker::default();
