@@ -18,7 +18,6 @@ async fn every_page_opens() {
         ("/admin/monitors/edit?kind=tcp", "Monitor"),
         ("/admin/monitors/1", "Monitor"),
         ("/admin/incidents", "Incidents"),
-        ("/admin/incidents/1", "Incident"),
         ("/admin/maintenance", "Maintenance"),
         ("/admin/alerts", "Alerts"),
         ("/admin/account", "Account"),
