@@ -2,9 +2,9 @@
 
 use bails::form::{Length, Level};
 use bails::{
-    BoxFuture, Button, CheckBox, Component, ComponentExt, ComponentPath, Container, DataPage, Error, ErrorKind,
-    EventContext, FeedbackPanel, Form, Handle, InState, Label, Link, ListView, Loaded, PageContext, PageLink, Result,
-    TextArea, TextField, lens, template,
+    Button, CheckBox, Component, ComponentExt, ComponentPath, Container, DataPage, Error, ErrorKind, EventContext,
+    FeedbackPanel, Form, Handle, InState, Label, Link, ListView, Loaded, PageContext, PageLink, Result, TextArea,
+    TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -80,9 +80,86 @@ impl DataPage for IncidentPage {
             all: PageLink::to::<IncidentsPage>(|_: &Shown| IncidentsParams::default()),
             incident: Container::new(incident_view::Incident {
                 messages: FeedbackPanel::of(&INCIDENT),
-                facts: facts().handle(FACTS),
-                actions: actions().handle(ACTIONS),
-                settings: settings(),
+                facts: Container::new(incident_view::incident::Facts {
+                    title: Label::new(|page: &Shown| page.data().row.incident.title.clone()),
+                    state: Label::new(|page: &Shown| state(&page.data().row.incident))
+                        .class_when("down", is_open)
+                        .class_when("up", |page: &Shown| !is_open(page)),
+                    when: Label::new(|page: &Shown| when(&page.data().row.incident)),
+                    monitor: PageLink::to::<MonitorPage>(|page: &Shown| Id {
+                        id: page.data().row.incident.monitor_id.unwrap_or_default(),
+                    })
+                    .with_children(incident_view::incident::facts::Monitor {
+                        name: Label::new(|page: &Shown| page.data().row.monitor_name.clone().unwrap_or_default()),
+                    })
+                    .visible_when(|page: &Shown| page.data().row.incident.monitor_id.is_some()),
+                    reason: Label::new(|page: &Shown| page.data().row.incident.reason.clone().unwrap_or_default())
+                        .visible_when(|page: &Shown| page.data().row.incident.reason.is_some()),
+                    opener: Label::new(|page: &Shown| {
+                        if page.data().row.incident.by_hand {
+                            "An administrator, who closes it too"
+                        } else {
+                            "The checks, which close it once the service answers"
+                        }
+                    }),
+                    public: Label::new(|page: &Shown| {
+                        if page.data().row.incident.public {
+                            "Shown, with its notes"
+                        } else {
+                            "Not shown"
+                        }
+                    }),
+                })
+                .handle(FACTS),
+                actions: Container::new(incident_view::incident::Actions {
+                    change: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                        page.title = page.data().row.incident.title.clone();
+                        page.public = page.data().row.incident.public;
+                        page.changing = true;
+                        cx.add(&INCIDENT);
+                    })
+                    .visible_when(|page: &Shown| !page.changing),
+                    close: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                        page.closing = true;
+                        cx.add(&ACTIONS);
+                    })
+                    .visible_when(|page: &Shown| can_close(page) && !page.closing),
+                    confirm: Container::new(incident_view::incident::actions::Confirm {
+                        yes: Link::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                            Box::pin(async move {
+                                let result = close(page, cx).await;
+                                answer(result, cx);
+                            })
+                        }),
+                        no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                            page.closing = false;
+                            cx.add(&ACTIONS);
+                        }),
+                    })
+                    .visible_when(|page: &Shown| can_close(page) && page.closing),
+                })
+                .handle(ACTIONS),
+                settings: Form::new(incident_view::incident::Settings {
+                    messages: FeedbackPanel::within_parent(),
+                    title: TextField::new(InState(lens!(Editing => title)))
+                        .required()
+                        .validator(Length::max(TITLE_MAX))
+                        .label(|_: &Shown| "Title"),
+                    public: CheckBox::new(InState(lens!(Editing => public))),
+                    save: Button::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                        Box::pin(async move {
+                            let result = change(page, cx).await;
+                            answer(result, cx);
+                        })
+                    }),
+                    cancel: Button::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                        page.changing = false;
+                        cx.add(&INCIDENT);
+                    })
+                    .skip_validation(),
+                })
+                .on_error(|_: &mut Shown, cx| cx.add(&INCIDENT))
+                .visible_when(|page: &Shown| page.changing),
                 add: Form::new(incident_view::incident::Add {
                     messages: FeedbackPanel::within_parent(),
                     note: TextArea::new(InState(lens!(Editing => note)))
@@ -98,7 +175,68 @@ impl DataPage for IncidentPage {
                     }),
                 })
                 .on_error(|_: &mut Shown, cx| cx.add(&INCIDENT)),
-                notes: notes().handle(NOTES),
+                notes: Container::new(incident_view::incident::Notes {
+                    none: Container::empty().visible_when(|page: &Shown| page.data().notes.is_empty()),
+                    rows: ListView::new(
+                        |page: &Shown| page.data().notes.iter().map(|note| note.id).collect::<Vec<_>>(),
+                        |id: i64| incident_view::incident::notes::Rows {
+                            written: Label::new(move |page: &Shown| of(page, id, |note| time(note.written_at))),
+                            text: Label::new(move |page: &Shown| of(page, id, |note| note.text.clone()))
+                                .visible_when(move |page: &Shown| page.changed_note != Some(id)),
+                            actions: Container::new(incident_view::incident::notes::rows::Actions {
+                                change: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
+                                    page.changed_text = of(page, id, |note| note.text.clone());
+                                    page.changed_note = Some(id);
+                                    page.deleting = None;
+                                    cx.add(&NOTES);
+                                }),
+                                delete: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
+                                    page.deleting = Some(id);
+                                    page.changed_note = None;
+                                    cx.add(&NOTES);
+                                }),
+                            })
+                            .visible_when(move |page: &Shown| {
+                                page.changed_note != Some(id) && page.deleting != Some(id)
+                            }),
+                            confirm: Container::new(incident_view::incident::notes::rows::Confirm {
+                                yes: Link::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                                    Box::pin(async move {
+                                        let result = delete_note(page, cx).await;
+                                        answer(result, cx);
+                                    })
+                                }),
+                                no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                                    page.deleting = None;
+                                    cx.add(&NOTES);
+                                }),
+                            })
+                            .visible_when(move |page: &Shown| page.deleting == Some(id)),
+                            form: Form::new(incident_view::incident::notes::rows::Form {
+                                messages: FeedbackPanel::within_parent(),
+                                note: TextArea::new(InState(lens!(Editing => changed_text)))
+                                    .required()
+                                    .trim(true)
+                                    .max_length(NOTE_MAX)
+                                    .label(|_: &Shown| "The note"),
+                                save: Button::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                                    Box::pin(async move {
+                                        let result = change_note(page, cx).await;
+                                        answer(result, cx);
+                                    })
+                                }),
+                                cancel: Button::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
+                                    page.changed_note = None;
+                                    cx.add(&NOTES);
+                                })
+                                .skip_validation(),
+                            })
+                            .on_error(|_: &mut Shown, cx| cx.add(&NOTES))
+                            .visible_when(move |page: &Shown| page.changed_note == Some(id)),
+                        },
+                    ),
+                })
+                .handle(NOTES),
             })
             .on_topic(CHANGED, |page: &mut Shown, cx, changes: Changes| {
                 if !changes.all {
@@ -115,155 +253,6 @@ impl DataPage for IncidentPage {
             .handle(INCIDENT),
         })
     }
-}
-
-fn facts() -> impl ComponentExt<Shown> {
-    Container::new(incident_view::incident::Facts {
-        title: Label::new(|page: &Shown| page.data().row.incident.title.clone()),
-        state: Label::new(|page: &Shown| state(&page.data().row.incident))
-            .class_when("down", is_open)
-            .class_when("up", |page: &Shown| !is_open(page)),
-        when: Label::new(|page: &Shown| when(&page.data().row.incident)),
-        monitor: PageLink::to::<MonitorPage>(|page: &Shown| Id {
-            id: page.data().row.incident.monitor_id.unwrap_or_default(),
-        })
-        .with_children(incident_view::incident::facts::Monitor {
-            name: Label::new(|page: &Shown| page.data().row.monitor_name.clone().unwrap_or_default()),
-        })
-        .visible_when(|page: &Shown| page.data().row.incident.monitor_id.is_some()),
-        reason: Label::new(|page: &Shown| page.data().row.incident.reason.clone().unwrap_or_default())
-            .visible_when(|page: &Shown| page.data().row.incident.reason.is_some()),
-        opener: Label::new(|page: &Shown| {
-            if page.data().row.incident.by_hand {
-                "An administrator, who closes it too"
-            } else {
-                "The checks, which close it once the service answers"
-            }
-        }),
-        public: Label::new(|page: &Shown| {
-            if page.data().row.incident.public {
-                "Shown, with its notes"
-            } else {
-                "Not shown"
-            }
-        }),
-    })
-}
-
-fn actions() -> impl ComponentExt<Shown> {
-    Container::new(incident_view::incident::Actions {
-        change: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-            page.title = page.data().row.incident.title.clone();
-            page.public = page.data().row.incident.public;
-            page.changing = true;
-            cx.add(&INCIDENT);
-        })
-        .visible_when(|page: &Shown| !page.changing),
-        close: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-            page.closing = true;
-            cx.add(&ACTIONS);
-        })
-        .visible_when(|page: &Shown| can_close(page) && !page.closing),
-        confirm: Container::new(incident_view::incident::actions::Confirm {
-            yes: Link::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                Box::pin(async move {
-                    let result = close(page, cx).await;
-                    answer(result, cx);
-                })
-            }),
-            no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                page.closing = false;
-                cx.add(&ACTIONS);
-            }),
-        })
-        .visible_when(|page: &Shown| can_close(page) && page.closing),
-    })
-}
-
-fn settings() -> impl Component<Shown> {
-    Form::new(incident_view::incident::Settings {
-        messages: FeedbackPanel::within_parent(),
-        title: TextField::new(InState(lens!(Editing => title)))
-            .required()
-            .validator(Length::max(TITLE_MAX))
-            .label(|_: &Shown| "Title"),
-        public: CheckBox::new(InState(lens!(Editing => public))),
-        save: Button::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
-            Box::pin(async move {
-                let result = change(page, cx).await;
-                answer(result, cx);
-            })
-        }),
-        cancel: Button::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-            page.changing = false;
-            cx.add(&INCIDENT);
-        })
-        .skip_validation(),
-    })
-    .on_error(|_: &mut Shown, cx| cx.add(&INCIDENT))
-    .visible_when(|page: &Shown| page.changing)
-}
-
-fn notes() -> impl ComponentExt<Shown> {
-    Container::new(incident_view::incident::Notes {
-        none: Container::empty().visible_when(|page: &Shown| page.data().notes.is_empty()),
-        rows: ListView::new(
-            |page: &Shown| page.data().notes.iter().map(|note| note.id).collect::<Vec<_>>(),
-            |id: i64| incident_view::incident::notes::Rows {
-                written: Label::new(move |page: &Shown| of(page, id, |note| time(note.written_at))),
-                text: Label::new(move |page: &Shown| of(page, id, |note| note.text.clone()))
-                    .visible_when(move |page: &Shown| page.changed_note != Some(id)),
-                actions: Container::new(incident_view::incident::notes::rows::Actions {
-                    change: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                        page.changed_text = of(page, id, |note| note.text.clone());
-                        page.changed_note = Some(id);
-                        page.deleting = None;
-                        cx.add(&NOTES);
-                    }),
-                    delete: Link::new(move |page: &mut Shown, cx: &mut EventContext<'_>| {
-                        page.deleting = Some(id);
-                        page.changed_note = None;
-                        cx.add(&NOTES);
-                    }),
-                })
-                .visible_when(move |page: &Shown| page.changed_note != Some(id) && page.deleting != Some(id)),
-                confirm: Container::new(incident_view::incident::notes::rows::Confirm {
-                    yes: Link::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                        Box::pin(async move {
-                            let result = delete_note(page, cx).await;
-                            answer(result, cx);
-                        })
-                    }),
-                    no: Link::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                        page.deleting = None;
-                        cx.add(&NOTES);
-                    }),
-                })
-                .visible_when(move |page: &Shown| page.deleting == Some(id)),
-                form: Form::new(incident_view::incident::notes::rows::Form {
-                    messages: FeedbackPanel::within_parent(),
-                    note: TextArea::new(InState(lens!(Editing => changed_text)))
-                        .required()
-                        .trim(true)
-                        .max_length(NOTE_MAX)
-                        .label(|_: &Shown| "The note"),
-                    save: Button::new_async(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                        Box::pin(async move {
-                            let result = change_note(page, cx).await;
-                            answer(result, cx);
-                        })
-                    }),
-                    cancel: Button::new(|page: &mut Shown, cx: &mut EventContext<'_>| {
-                        page.changed_note = None;
-                        cx.add(&NOTES);
-                    })
-                    .skip_validation(),
-                })
-                .on_error(|_: &mut Shown, cx| cx.add(&NOTES))
-                .visible_when(move |page: &Shown| page.changed_note == Some(id)),
-            },
-        ),
-    })
 }
 
 /// What `read` gives of the note `id`.
