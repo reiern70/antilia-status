@@ -315,7 +315,7 @@ async fn an_address_is_added_tried_turned_off_and_deleted() {
         .fill("email", "ana")
         .submit_with("add")
         .await;
-    tester.assert_feedback("messages", &["Write an email address, as ana@example.com."]);
+    tester.assert_feedback("new:messages", &["Write an email address, as ana@example.com."]);
     let name = "<b>Ana</b>";
     tester
         .form("new")
@@ -324,31 +324,37 @@ async fn an_address_is_added_tried_turned_off_and_deleted() {
         .submit_with("add")
         .await;
     tester
-        .assert_feedback("messages", &["ana@example.com gets the alerts from now on."])
+        .assert_contains("ana@example.com gets the alerts from now on.")
+        .assert_feedback("new:messages", &[])
         .assert_not_contains(name)
-        .assert_text("emails:1:address", "ana@example.com");
+        .assert_text("addresses:emails:1:address", "ana@example.com");
     tester
         .form("new")
         .fill("name", "Ana")
         .fill("email", "ANA@example.com")
         .submit_with("add")
         .await;
-    tester.assert_feedback("messages", &["That address is there already, or there are too many."]);
+    tester.assert_feedback(
+        "new:messages",
+        &["That address is there already, or there are too many."],
+    );
 
-    tester.click("emails:1:test").await;
-    tester.assert_feedback("messages", &["The mail server took a test for ana@example.com."]);
+    tester.click("addresses:emails:1:test").await;
+    tester.assert_contains("The mail server took a test for ana@example.com.");
     assert_eq!(mailbox.subjects(), ["Test of Antilia Status"]);
 
-    tester.click("emails:1:turn-off").await;
+    tester.click("addresses:emails:1:turn-off").await;
     tester
-        .assert_visible("emails:1:off")
-        .assert_invisible("emails:1:turn-off");
+        .assert_visible("addresses:emails:1:off")
+        .assert_invisible("addresses:emails:1:turn-off");
     assert!(!site.store.channel(1).await.unwrap().unwrap().enabled);
 
-    tester.click("emails:1:delete").await;
-    tester.assert_visible("emails:1:confirm");
-    tester.click("emails:1:confirm:yes").await;
-    tester.assert_visible("none");
+    tester.click("addresses:emails:1:delete").await;
+    tester.assert_text("question:dialog:title", "Delete ana@example.com?");
+    assert!(site.store.channel(1).await.unwrap().is_some());
+    tester.click("question:dialog:yes").await;
+    tester.assert_contains("ana@example.com was deleted.");
+    tester.assert_visible("addresses:none");
     assert!(site.store.channel(1).await.unwrap().is_none());
 }
 
@@ -368,7 +374,7 @@ async fn the_password_is_kept_and_never_shown_again() {
         .submit_with("save")
         .await;
     tester
-        .assert_feedback("messages", &["The mail server was saved. Send a test to try it."])
+        .assert_contains("The mail server was saved. Send a test to try it.")
         .assert_visible("server:kept")
         .assert_not_contains("a-secret");
     tester.get("/admin/alerts").await;
@@ -388,7 +394,10 @@ async fn the_password_is_kept_and_never_shown_again() {
         .fill("host", "mail.example.org")
         .submit_with("save")
         .await;
-    tester.assert_feedback("messages", &["Write the password: none is kept for this server."]);
+    tester.assert_feedback(
+        "server:messages",
+        &["Write the password: none is kept for this server."],
+    );
     let kept = site.store.mail_server().await.unwrap().unwrap();
     assert_eq!(kept.host, "mail.example.com");
 }

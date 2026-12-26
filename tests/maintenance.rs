@@ -158,7 +158,7 @@ async fn an_administrator_plans_changes_and_deletes_one() {
         .fill("title", "<i>Backup</i>")
         .fill("starts", "2090-07-03T02:00")
         .fill("ends", "2090-07-03T01:00")
-        .select("zone", "Europe/Madrid")
+        .fill("zone", "Europe/Madrid")
         .select("repeats", "Each day")
         .select_many("monitors", &[&shop])
         .submit_with("save")
@@ -173,14 +173,15 @@ async fn an_administrator_plans_changes_and_deletes_one() {
         .fill("title", "<i>Backup</i>")
         .fill("starts", "2090-07-03T02:00")
         .fill("ends", "2090-07-03T04:00")
-        .select("zone", "Europe/Madrid")
+        .fill("zone", "Europe/Madrid")
         .select("repeats", "Each day")
         .select_many("monitors", &[&shop])
         .submit_with("save")
         .await;
     tester
         .assert_updated("list")
-        .assert_feedback("form:messages", &["“<i>Backup</i>” was saved."])
+        .assert_contains("” was saved.")
+        .assert_feedback("form:messages", &[])
         .assert_text("list:rows:1:title", "<i>Backup</i>")
         .assert_not_contains("<i>Backup")
         .assert_text("list:rows:1:state", "Next")
@@ -207,13 +208,33 @@ async fn an_administrator_plans_changes_and_deletes_one() {
     assert_eq!(site.store.maintenances().await.unwrap().len(), 1);
 
     tester.click("list:rows:1:delete").await;
-    tester.assert_visible("list:rows:1:confirm");
-    tester.click("list:rows:1:confirm:no").await;
-    tester.assert_invisible("list:rows:1:confirm");
+    tester.assert_text("question:dialog:title", "Delete “Move”?");
+    tester.click("question:dialog:no").await;
+    assert_eq!(site.store.maintenances().await.unwrap().len(), 1);
     tester.click("list:rows:1:delete").await;
-    tester.click("list:rows:1:confirm:yes").await;
+    tester.click("question:dialog:yes").await;
     tester.assert_contains("Nothing is planned.");
     assert!(site.store.maintenances().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_zone_that_is_none_is_refused() {
+    let mut site = Site::new().await;
+    let shop = add_monitor(&site.store, "Shop").await.to_string();
+    site.tester.get("/admin/maintenance").await;
+    site.tester.assert_value("form:zone", "UTC");
+    for zone in ["", "Europe/Atlantis"] {
+        site.tester
+            .form("form")
+            .fill("title", "Backup")
+            .fill("starts", "2090-07-03T02:00")
+            .fill("ends", "2090-07-03T04:00")
+            .fill("zone", zone)
+            .select_many("monitors", &[&shop])
+            .submit_with("save")
+            .await;
+        assert!(site.store.maintenances().await.unwrap().is_empty(), "{zone}");
+    }
 }
 
 #[tokio::test]
