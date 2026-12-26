@@ -1,0 +1,21 @@
+<bails:extend layout="admin.html">
+<bails:head><title>Monitors · Antilia Status</title></bails:head>
+<h1>Monitors</h1>
+<p><a class="button main" bails:id="add">New monitor</a></p>
+<div bails:id="list">
+<p class="card" bails:id="empty">There are no monitors yet. Add the first one, and it is checked at once.</p>
+<div class="table-of" bails:id="some">
+<table bails:id="table">
+<td bails:id="name" class="wide"><a href="/admin/monitors/{{id}}"><strong>{{name}}</strong></a></td>
+<td bails:id="address" class="wide soft">{{address}}</td>
+<td bails:id="state" class="short"><strong class="{{class}}">{{state}}</strong></td>
+<td bails:id="every">{{every}}</td>
+<td bails:id="response" class="figure">{{response}}</td>
+<td bails:id="actions" class="wide"><div class="row-actions"><a class="button" href="/admin/monitors/edit?id={{id}}">Edit</a>
+<a role="button" class="button" data-dt-action="pause">Pause</a>
+<a role="button" class="button" data-dt-action="resume">Resume</a>
+<a role="button" class="button" data-dt-action="delete">Delete</a></div></td>
+</table>
+</div>
+</div>
+</bails:extend>

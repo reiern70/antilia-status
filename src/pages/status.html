@@ -1,0 +1,44 @@
+<bails:extend layout="public.html">
+<bails:head><title>Status · Antilia Status</title></bails:head>
+<div class="status">
+<h1>Status</h1>
+<p class="card overall" bails:id="overall">All services are up.</p>
+<section bails:id="planned">
+<h2>Planned maintenance</h2>
+<ul class="rows">
+<li class="card" bails:id="rows">
+<h3 bails:id="title">New disks</h3>
+<p class="soft"><span bails:id="when">On now:</span> <span class="figure" bails:id="period">Sat 26 Dec 2026, 22:00 – 23:00 (UTC)</span></p>
+<p bails:id="monitors">Shop</p>
+</li>
+</ul>
+</section>
+<section bails:id="open">
+<h2>Open incidents</h2>
+<ul class="rows"><li class="card" bails:id="rows"><div bails:id="incident"></div></li></ul>
+</section>
+<section bails:id="groups">
+<h2 bails:id="name">Services</h2>
+<ul class="rows">
+<li class="card" bails:id="monitors">
+<div class="service"><h3 bails:id="name">Shop</h3> <p class="state" bails:id="state">Up</p></div>
+<div role="img" bails:id="days"></div>
+<p class="ends soft"><span>90 days ago</span> <span class="figure" bails:id="uptime">99.98 % up</span> <span>Today</span></p>
+</li>
+</ul>
+</section>
+<section bails:id="closed">
+<h2>Former incidents</h2>
+<ul class="rows"><li class="card" bails:id="rows"><div bails:id="incident"></div></li></ul>
+</section>
+<footer class="soft">As it was on <span class="figure" bails:id="at">2026-12-26 14:05 UTC</span>. Load the page again for the latest. The days are days in UTC.</footer>
+</div>
+</bails:extend>
+
+<bails:fragment name="incident">
+<h3 bails:id="title">Shop does not answer</h3>
+<p class="soft"><span bails:id="monitor">Shop · </span><span class="figure" bails:id="period">Since 2026-12-26 14:05 UTC</span></p>
+<ul class="notes">
+<li bails:id="notes"><p class="soft figure" bails:id="at">2026-12-26 14:05 UTC</p><div bails:id="text">We are on it.</div></li>
+</ul>
+</bails:fragment>

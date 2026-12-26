@@ -1,0 +1,7 @@
+# Only what the binary is built from goes to the build: never a data folder, a file of settings or a target.
+*
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!migrations/
+!src/

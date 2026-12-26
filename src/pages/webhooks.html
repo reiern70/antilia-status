@@ -1,0 +1,22 @@
+<bails:extend layout="admin.html">
+<bails:head><title>Webhooks · Antilia Status</title></bails:head>
+<h1>Webhooks</h1>
+<p class="soft">Each gets a signed POST of JSON when an incident opens and when it closes. <a
+href="https://github.com/reiern70/antilia-status/blob/main/docs/webhooks.md" rel="noreferrer">What it holds, and how to
+check it</a></p>
+<p><a bails:id="new">Add a webhook</a> · <a bails:id="alerts">All alerts</a></p>
+<section class="webhooks" bails:id="list">
+<p class="soft" bails:id="none">There are no webhooks yet.</p>
+<ul class="webhook-list">
+<li class="card" bails:id="rows">
+<div class="webhook-name"><a bails:id="edit"><span bails:id="name">Chat</span></a>
+<span class="soft" bails:id="state">On</span></div>
+<p class="webhook-address" bails:id="address">https://example.com/…</p>
+<p class="webhook-actions"><a bails:id="test">Send a test</a>
+<a bails:id="turn"><span bails:id="what">Turn off</span></a>
+<a bails:id="delete">Delete</a></p>
+</li>
+</ul>
+</section>
+<div bails:id="question"></div>
+</bails:extend>

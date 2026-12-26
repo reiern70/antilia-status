@@ -1,0 +1,22 @@
+<bails:extend layout="admin.html">
+<bails:head><title>Dashboard · Antilia Status</title></bails:head>
+<h1>Dashboard</h1>
+<section bails:id="board">
+<p class="totals" bails:id="totals" role="status">1 down, 4 up</p>
+<p class="stopped">This page gets no news at the moment. Reload it to see how things are now.</p>
+<p class="card" bails:id="empty">Nothing is watched yet. <a bails:id="add">Add a monitor</a></p>
+<ul class="watched" bails:id="list">
+<li bails:id="rows"><div class="card watched-row" bails:id="row">
+<strong class="state" bails:id="state">Up</strong>
+<div class="watched-name">
+<a bails:id="open"><span bails:id="name">Shop</span></a>
+<span class="soft" bails:id="address">https://shop.example/</span>
+<span class="partial" bails:id="certificate">The certificate ends in 5 days.</span>
+</div>
+<span class="watched-bars" role="img" bails:id="bars"></span>
+<span class="figure" bails:id="millis">120 ms</span>
+<span class="figure" bails:id="uptime">99.95% in 24 h</span>
+</div></li>
+</ul>
+</section>
+</bails:extend>

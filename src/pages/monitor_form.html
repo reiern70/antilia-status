@@ -1,0 +1,50 @@
+<bails:extend layout="admin.html">
+<bails:head><title>Monitor · Antilia Status</title></bails:head>
+<h1 bails:id="title">New monitor</h1>
+<nav class="monitor-kinds" aria-label="What to check" bails:id="kinds">
+<span bails:id="kind"><a class="button" bails:id="open"><span bails:id="name">Web address</span></a></span>
+</nav>
+<section class="card monitor-call" bails:id="call">
+<h2>The address the job calls</h2>
+<p>Have the job ask this address each time it ends well. Whoever knows it can report for the job, so keep it secret.</p>
+<p><code bails:id="address">https://status.example/report/key</code></p>
+<p class="soft">For example, as the last line of a script: <code>curl -fsS -m 10 --retry 3</code> and the address.</p>
+<details><summary class="button">Change the address</summary>
+<p>The one above stops working at once. <a href="#" class="button danger" bails:id="renew">Make another address</a></p>
+</details>
+</section>
+<form class="monitor-form" bails:id="form">
+<fieldset class="card">
+<legend>What is checked</legend>
+<p><label>Name <input type="text" bails:id="name"></label></p>
+<p class="partial" bails:id="gone">The plugin is not there.</p>
+<div bails:id="settings"></div>
+</fieldset>
+<fieldset class="card">
+<legend>When</legend>
+<div bails:id="check">
+<p><label>Check it every <select bails:id="interval"></select></label></p>
+<p><label>Seconds to wait for an answer <input type="number" bails:id="timeout" min="1" max="60"></label></p>
+</div>
+<div bails:id="job">
+<p><label>The job reports every <select bails:id="interval"></select></label></p>
+<p><label>It may be late by <select bails:id="late"></select></label></p>
+</div>
+<p><label>Failures in a row that open an incident <input type="number" bails:id="failures" min="1" max="100"></label></p>
+</fieldset>
+<fieldset class="card">
+<legend>Public page</legend>
+<p><label class="monitor-tick"><input type="checkbox" bails:id="public"> Show it on the public page</label></p>
+<p><label>Name shown there <input type="text" bails:id="public-name"></label>
+<small>Leave it empty to show the name above. The address is never shown.</small></p>
+<p><label>Group <input type="text" bails:id="public-group"></label>
+<small>Monitors of the same group are shown together.</small></p>
+</fieldset>
+<div aria-live="polite"><ul bails:id="messages"></ul></div>
+<p class="monitors-actions">
+<button class="main" bails:id="save">Save</button>
+<button bails:id="test">Test now</button>
+<a class="button" bails:id="cancel">Cancel</a>
+</p>
+</form>
+</bails:extend>

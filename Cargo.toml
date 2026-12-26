@@ -1,0 +1,62 @@
+[package]
+name = "antilia-status"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "An uptime monitor with a public status page, to host yourself"
+license = "Apache-2.0"
+repository = "https://github.com/reiern70/antilia-status"
+publish = false
+
+[dependencies]
+# Bails' widgets: the tables and the dialogs of an administrator's pages.
+antilia-widgets = { git = "https://github.com/reiern70/bails", branch = "main", default-features = false }
+argon2 = "0.6"
+axum = "0.8"
+# The main branch, as Cargo.lock pins it, until 0.2.0 is on crates.io.
+bails = { git = "https://github.com/reiern70/bails", branch = "main" }
+bails-axum = { git = "https://github.com/reiern70/bails", branch = "main" }
+bails-sqlx = { git = "https://github.com/reiern70/bails", branch = "main", features = ["sqlite"] }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["now", "std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4"
+hmac = "0.13"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "ring", "rustls-native-certs", "smtp-transport", "tokio1-rustls"] }
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+sqlx = { version = "0.9.1", default-features = false, features = ["derive", "macros", "migrate", "runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+x509-parser = "0.18"
+# An interpreter of WebAssembly: `auto-dispatch` picks its quick loop where the compiler can build it.
+wasmi = { version = "2.0.6", default-features = false, features = ["auto-dispatch", "std", "validate"], optional = true }
+
+[features]
+# Plugins in WebAssembly: src/plugins/wasm.rs.
+wasm = ["dep:wasmi"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+
+[dev-dependencies]
+bails-test = { git = "https://github.com/reiern70/bails", branch = "main" }
+# Chrome, for tests/browser.rs.
+chromiumoxide = { version = "0.9", default-features = false }
+http = "1"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util"] }
+# Modules written as text, for the tests of src/plugins/wasm.rs.
+wat = "1"

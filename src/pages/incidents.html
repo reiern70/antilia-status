@@ -1,0 +1,29 @@
+<bails:extend layout="admin.html">
+<bails:head><title>Incidents · Antilia Status</title></bails:head>
+<h1>Incidents</h1>
+<div bails:id="opening">
+<p><a href="#" class="button main" bails:id="write">Open an incident</a></p>
+<form bails:id="form" class="card incident-form">
+<ul bails:id="messages" class="bails-feedback"></ul>
+<label>Title <input type="text" bails:id="title"></label>
+<label>Monitor <select bails:id="monitor"></select></label>
+<label>First note, for your users <textarea bails:id="note" rows="4"></textarea></label>
+<label class="check"><input type="checkbox" bails:id="public"> Show it on the public page</label>
+<p class="soft">One of a monitor shows there only while its monitor does.</p>
+<label class="check"><input type="checkbox" bails:id="alert"> Send alerts when it opens and closes</label>
+<p><button class="main" bails:id="open">Open the incident</button> <button bails:id="cancel">Cancel</button></p>
+</form>
+</div>
+<div bails:id="list">
+<p class="card" bails:id="none">There are no incidents.</p>
+<div class="table-of" bails:id="some">
+<table bails:id="table">
+<td bails:id="title" class="wide"><a href="/admin/incidents/{{id}}"><strong>{{title}}</strong></a></td>
+<td bails:id="state" class="short"><strong class="{{class}}">{{state}}</strong></td>
+<td bails:id="when" class="when">{{when}}</td>
+<td bails:id="about" class="wide soft">{{about}}</td>
+<td bails:id="actions" class="wide"><div class="row-actions"><a role="button" class="button" data-dt-action="close">Close</a></div></td>
+</table>
+</div>
+</div>
+</bails:extend>
