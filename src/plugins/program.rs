@@ -1,9 +1,10 @@
 //! Plugins that are programs: the executable files of the folder that `ANTILIA_PLUGINS` names. `docs/plugins.md` tells
 //! how one is spoken to.
 //!
-//! Such a program is trusted code: it runs as the server's user, and makes its own connections. So only whoever owns the
-//! server installs one, and a file that others may write is refused. What is bounded here is what a mistake in one may
-//! do: its time, its output, the processes it leaves, and what it learns of the server without asking.
+//! Such a program is trusted code: it makes its own connections, and only Linux keeps it from the server's files, as
+//! [`confine`](crate::plugins::confine) tells. So only whoever owns the server installs one, and a file that others may
+//! write is refused. What is bounded here is what a mistake in one may do: its time, its output, the processes it leaves,
+//! and what it learns of the server without asking.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -19,9 +20,11 @@ use bails::BoxFuture;
 use rustix::process::{Pid, Signal, geteuid, kill_process_group};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
-use tokio::sync::{OnceCell, watch};
+use tokio::runtime::Handle;
+use tokio::sync::{OnceCell, oneshot, watch};
 use tokio::time::{sleep, timeout};
 
+use crate::plugins::confine::Confinement;
 use crate::plugins::protocol::{self, Described, Secrets};
 use crate::plugins::settings::Settings;
 use crate::plugins::{About, Asked, Outcome, Plugin};
@@ -54,6 +57,7 @@ pub struct Programs {
     found: BTreeMap<String, Program>,
     /// Why the folder is not used.
     refused: Option<String>,
+    confinement: Arc<Confinement>,
 }
 
 /// A program, or a name in the folder that cannot be one.
@@ -68,6 +72,7 @@ pub struct Program {
 struct File {
     id: String,
     path: PathBuf,
+    confinement: Arc<Confinement>,
 }
 
 impl Programs {
@@ -96,6 +101,7 @@ impl Programs {
         };
         let mut paths: Vec<PathBuf> = entries.iter().map(fs::DirEntry::path).collect();
         paths.sort();
+        let confinement = Arc::new(Confinement::of(&folder));
         let mut found: BTreeMap<String, Program> = BTreeMap::new();
         for path in paths {
             // Follows a link: what counts is the file it leads to.
@@ -132,10 +138,18 @@ impl Programs {
                     OnceCell::new_with(Some(Err(why)))
                 }
             };
-            let file = Arc::new(File { id: id.clone(), path });
+            let file = Arc::new(File {
+                id: id.clone(),
+                path,
+                confinement: confinement.clone(),
+            });
             found.insert(id, Program { described, file });
         }
-        Self { found, refused: None }
+        Self {
+            found,
+            refused: None,
+            confinement,
+        }
     }
 
     /// Those there are, by their ids, usable or not.
@@ -145,6 +159,11 @@ impl Programs {
 
     pub fn get(&self, id: &str) -> Option<&Program> {
         self.found.get(id)
+    }
+
+    /// What they may read and run.
+    pub fn confinement(&self) -> &Confinement {
+        &self.confinement
     }
 
     /// Why the plugin `id` is not there, when it is for the folder.
@@ -244,12 +263,9 @@ impl File {
     /// Runs it once with `word` as its argument and `input` to read, and gives what it wrote. Dropped, it kills it. The
     /// error is for a page: it has nothing of what the program wrote.
     async fn run(&self, word: &str, input: String, secrets: &Secrets) -> Result<Vec<u8>, String> {
-        let mut child = self
-            .command(word)
-            .spawn()
-            .map_err(|error| format!("it could not be started: {error}"))?;
+        let mut running = self.start(word).await?;
+        let child = &mut running.child;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let mut running = Running::new(child);
         let mut answer = Vec::new();
         let mut errors = LastErrors {
             id: &self.id,
@@ -286,6 +302,30 @@ impl File {
             (Some(code), _) => Err(format!("it ended with the exit code {code}")),
             (None, signal) => Err(format!("it was ended by the signal {}", signal.unwrap_or_default())),
         }
+    }
+
+    /// Starts it on a thread of its own, which is restricted for good and ends: never one that is used again.
+    async fn start(&self, word: &str) -> Result<Running, String> {
+        let (tell, told) = oneshot::channel();
+        let (mut command, runtime) = (self.command(word), Handle::current());
+        let (confinement, path) = (self.confinement.clone(), self.path.clone());
+        let start = move || {
+            let started = confinement.restrict_this_thread(&path).and_then(|_| {
+                // Its pipes and its end are waited for by the runtime, not by this thread.
+                let _runtime = runtime.enter();
+                let child = command.spawn();
+                child
+                    .map(Running::new)
+                    .map_err(|error| format!("it could not be started: {error}"))
+            });
+            // When nobody waits any more, it is dropped, and so killed.
+            let _ = tell.send(started);
+        };
+        std::thread::Builder::new()
+            .name("plugin".into())
+            .spawn(start)
+            .map_err(|error| format!("it could not be started: {error}"))?;
+        told.await.map_err(|_| "it could not be started".to_owned())?
     }
 
     /// What starts it. Every open file of the server is closed for it but its three pipes, as Rust opens them all so.

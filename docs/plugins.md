@@ -5,19 +5,48 @@ any language.
 
 ## A program is trusted code
 
-Read this before you install one:
+Read this before you install one. It is a program of somebody, run on your server:
 
-- It runs with the server's rights. It can read what the server can: the database with its secrets, and on Linux the
-  server's own environment. It can write there too.
-- It makes its own connections. `ANTILIA_ALLOWED_NETWORKS`, which keeps the other checks from your private network, does not
-  hold it. Whoever administers the monitors decides what it is asked to reach, within what the program allows.
+- It makes its own connections. `ANTILIA_ALLOWED_NETWORKS`, which keeps the other checks from your private network, does
+  not hold it. Whoever administers the monitors decides what it is asked to reach, within what the program allows.
+- It gets the settings of its monitors, their secrets with them, and the network is open to it: it can send them away.
 - So only the server's owner installs one, by putting it into a folder that the configuration names. No page does.
 
 Install only what you have read or whose author you trust. [Installing](installing.md#plugins-that-are-programs) tells how
 to keep the folder.
 
-What the server does bound is what a mistake can do: the time a program takes, how much it writes, and the processes it
-leaves behind.
+### What it is kept from
+
+On Linux the server confines each program by [Landlock](https://landlock.io). The program cannot:
+
+- read, write, make, move or delete a file in the data folder: the database, with its `-wal` and `-shm`, and the secret;
+- read the memory or the environment of the server, by `/proc` or as a debugger;
+- write a file anywhere, not even a temporary one. `/dev/null` takes what it writes.
+
+It may read and run what is in the folder of the plugins, and the programs and libraries of the system: `/usr`, `/bin`,
+`/lib` and the like. It may read what they need to find names and to trust certificates, such as `/etc/resolv.conf` and
+`/etc/ssl`; the time zone; `/sys`; and the files of `/proc` that tell of the machine, not of processes. It reads nothing
+else: put a file it needs beside it. The whole list is in [src/plugins/confine.rs](../src/plugins/confine.rs).
+
+This is what stays open:
+
+- The network, as told above, and the sockets of other services in the file system.
+- A look at whether a file is there, how large it is and when it changed. The mode and the times of a file that belongs to
+  the server's user can also be changed: Landlock does not cover that, so a program can make the server's files unusable,
+  or let other users of the machine read them.
+- Before Linux 6.12, signals: a program can stop the server.
+- Before Linux 6.2, a program can empty a file of the server, though not read it.
+- Before Linux 5.13, or where Landlock is turned off, and on macOS: everything the server's user may do. There a program
+  reads the database. The programs run all the same, since you installed them.
+
+As it starts, the server says in its log which of these holds. It also warns when the data folder, or the file that
+`ANTILIA_CONFIG` names, lies within what a program may read, and when the server runs as root, which it should not.
+
+A program gets no more rights than the server has: `sudo`, or a `ping` that is installed with rights of its own, does not
+work.
+
+What the server bounds everywhere is what a mistake can do: the time a program takes, how much it writes, and the
+processes it leaves behind.
 
 ## The folder
 

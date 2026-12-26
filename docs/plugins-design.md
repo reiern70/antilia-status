@@ -168,15 +168,31 @@ checked".
 - **Secrets**: the settings go in by its input, never by arguments or the environment, which other users of the machine
   can see. A secret that comes back in a reason or in the error output is taken out.
 
-None of this is a sandbox: a program is trusted code. It runs as the server's user, so it can read the database, the kept
-secret and, on Linux, the server's own environment by way of `/proc`; and the block on private addresses does not hold it. The guide
-says so before anything else, and `docs/installing.md` has the folder belong to root and read-only for the server, with
-systemd and with Docker. The Docker image has no shell and no interpreter: there a plugin is a static binary, or
-the image is built upon.
+A program is trusted code all the same: the network is open to it, the block on private addresses does not hold it, and it
+gets the secrets of its settings.
+
+On Linux it is kept from the files of the server and from its memory:
+
+- **Landlock** lets it read and run its own folder and the system's programs and libraries, read what these need, and write
+  only to `/dev/null`. Landlock only allows and cannot take a folder out of an allowed one, so the server checks that the
+  data folder and the file of its settings lie in none, and says so if they do. A thread is made for each start: it
+  restricts itself, starts the program, which inherits that, and ends. So nothing of ours runs between the fork and the
+  start of the program, and no thread of the server is confined.
+- **`PR_SET_DUMPABLE`** is set to 0 as the server starts: `/proc/<server>/environ` and `mem` are then root's, for every
+  other process of its user. The server writes no core dump any more, and a debugger needs root.
+- **What is not covered**: looking at and changing the mode, the owner and the times of a file; the sockets of other services;
+  signals before Linux 6.12; emptying a file before 6.2; and everything before 5.13, on macOS, or where Landlock is off. The
+  programs run there too, and the log warns. If Landlock is there and fails, no program runs.
+- A server that is root is hidden from no plugin by `PR_SET_DUMPABLE`, only by Landlock. Neither our systemd unit nor our
+  image runs as root, and the log warns.
+
+[plugins.md](plugins.md#what-it-is-kept-from) says all that to whoever installs one, and `docs/installing.md` has the folder
+belong to root and read-only for the server, with systemd and with Docker. The Docker image has no shell and no
+interpreter: there a plugin is a static binary, or the image is built upon.
 
 ## The steps
 
 1. The contract, the four kinds moved to it, "cannot be checked". `Secret` waits, since no present kind has one.
 2. The alert of a monitor that cannot be checked.
-3. Programs from a folder, and `Secret`.
+3. Programs from a folder, and `Secret`; then what they are kept from.
 4. The guide, both ways.
