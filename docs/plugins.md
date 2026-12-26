@@ -12,6 +12,9 @@ There are two ways to add one:
 | Its connections | its own: nothing keeps it from your private network | the server's, held to `ANTILIA_ALLOWED_NETWORKS` |
 | Good for | what only you need, or what a tool of yours can check already | what many need |
 
+A third is being tried and cannot be used yet: [a module in WebAssembly](plugins-design.md#modules-in-webassembly), behind
+the cargo feature `wasm`. Nothing loads one from the folder so far.
+
 The first and longer part here is on programs; [the second](#a-plugin-that-is-compiled-in) on what is compiled in.
 
 ## A program is trusted code

@@ -11,5 +11,7 @@
 - Charts are SVG drawn on the server (`src/chart.rs`), without a script.
 - What Bails lacks, or what gets in the way, goes into the pull request under "Bails", with the evidence.
 - Before a pull request: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+- Plugins in WebAssembly are behind the feature `wasm`: lints and tests run with `--features wasm` as well. One test
+  builds `examples/wasm-plugin`, which needs `rustup target add wasm32-unknown-unknown`.
 - The main paths in a real browser: `cargo test --test browser -- --ignored`, which needs Chrome or Chromium. The plain
   `cargo test` leaves them out; the continuous integration runs them.

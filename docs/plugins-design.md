@@ -189,3 +189,83 @@ On Linux it is kept from the files of the server and from its memory:
 [plugins.md](plugins.md#what-it-is-kept-from) says all that to whoever installs one, and `docs/installing.md` has the folder
 belong to root and read-only for the server, with systemd and with Docker. The Docker image has no shell and no
 interpreter: there a plugin is a static binary, or the image is built upon.
+
+## Modules in WebAssembly
+
+The third way, behind the cargo feature `wasm`, which is off unless asked for. A module computes in a memory of its own
+and reaches nothing else: it gets no file, no environment, no clock and no random numbers, on every system alike. Its one
+way out is a function of the server that goes through `Net`, so the block on private addresses holds it. That is the
+difference that remains: a program is kept from the server's files and memory, on Linux, but not from the network nor
+from private addresses. A module too is trusted with the settings of its own monitors, their secrets among them, which it
+can send to any address that `Net` allows.
+
+`Wasm::load` makes a plugin from the bytes of a module and an id. Which files of the folder it is given, and under which
+ids, is the loader's to say. The loader, TCP, DNS and a way to the log are not there yet.
+
+### What a module exports and imports
+
+It speaks the JSON of the programs, which [plugins.md](plugins.md) has, in its memory instead of over pipes. Each
+function that gives JSON gives one `i64`: where it is in the upper 32 bits, and its length in the lower.
+
+| Exports | Is called |
+|---|---|
+| `memory` | |
+| `allocate(len: i32) -> i32` | before the server writes: it gives the place for `len` bytes, which are then the module's |
+| `describe() -> i64` | once, when it is loaded; it can make no request |
+| `check(at: i32, len: i32) -> i64` | for each check, with what a program reads |
+
+It may import one function, `http` of the module `antilia`, `(at: i32, len: i32) -> i64`. It makes one request, and the
+module waits for it:
+
+| | |
+|---|---|
+| Reads | `{"method": "GET", "url": …, "headers": [[name, value], …], "body": …}`, the last two if it has them |
+| Writes | `{"status": 200, "headers": [[name, value], …], "body": …, "millis": 12}`, with `expires_at`, when the certificate ends, over HTTPS; or `{"error": …}` with the reason in plain words |
+
+The methods are GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS. `millis` is there because the module has no clock. No
+redirect is followed. The headers that say where a request goes or how it is framed, as `Host`, `Content-Length`,
+`Transfer-Encoding` and `Connection`, are refused, and `User-Agent` is the server's. A body is text both ways: what is
+not UTF-8 in an answer is replaced.
+
+A module that imports anything else is refused when it is loaded, and so is one with a start function. TCP and DNS come
+later as two more functions, `connect` and `resolve`, over what `Net` has for them; so does a function that writes to
+the log, without which a module that panics says only that it did.
+
+Each check has a new instance, which goes with it: nothing is kept from one to the next.
+
+### Limits
+
+| | Most | Reached |
+|---|---|---|
+| Time of a check | the monitor's | a failure, as for every plugin |
+| Time to describe itself | 5 s | refused |
+| What one check computes | 1,000,000,000 units of the runtime's fuel, about one for each instruction | cannot be checked |
+| Memory | 16 MiB | cannot be checked |
+| The module | 4 MiB | refused |
+| JSON it writes | 64 KiB | cannot be checked |
+| Requests of one check | 10 | cannot be checked |
+| Body of an answer | 256 KiB | the rest is not read |
+
+A check runs a slice at a time, and yields to the others after each. So an endless loop holds no thread, and what it may
+compute ends it, mostly before its time limit does. What the pages tell of a module that broke is always one of a few
+sentences; the rest is in the log, which has the runtime's error and nothing that the module wrote.
+
+### The runtime
+
+It is [wasmi](https://github.com/wasmi-labs/wasmi) 2, an interpreter, under MIT or Apache-2.0. It counts what is
+computed, and leaves a call where it is, both when the fuel is used up and when a function of the server is called; so a
+module can wait for a request without a thread or a stack of its own. wasmtime does the same with compiled code, many
+times as fast, but brings a compiler and some 70 more crates, and its present releases need a newer Rust than ours. The
+interface is a plain module's, so it would run there too.
+
+What this rules out, for whoever writes a plugin:
+
+- **Rust** works: the example is `examples/wasm-plugin`, whose `src/antilia.rs` is all it needs. The target is
+  `wasm32-unknown-unknown`.
+- **C** works without its standard library: one was built with clang 23 for `wasm32`, and checked with.
+- The usual builds of **Go**, **Python** and **JavaScript** do not: they import WASI, or what a browser gives, for their
+  clock, their files or their start. Neither does any other module that was built for WASI.
+- There is no component model and no WIT, so no bindings are made: the few functions above are written by hand.
+- Long computations are slow, and end at the limit.
+
+wasmi was audited in its versions 0.31 and 0.36 to 0.38. Version 2 has had no audit of its own.

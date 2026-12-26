@@ -32,15 +32,23 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+          # For the example of a plugin, which a test builds.
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # A pull request reads the cache of its base; one of its own for each would push that out.
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo fmt --check
+      - run: cargo fmt --check --manifest-path examples/wasm-plugin/Cargo.toml
+        if: ${{ !cancelled() }}
       # Each of these runs though the one before it failed, so that one run tells all there is to correct.
       - run: cargo clippy --all-targets --locked -- -D warnings
         if: ${{ !cancelled() }}
       - run: cargo test --locked --no-fail-fast
+        if: ${{ !cancelled() }}
+      - run: cargo clippy --all-targets --locked --features wasm -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked --no-fail-fast --features wasm
         if: ${{ !cancelled() }}
 
   browser:
@@ -79,3 +87,4 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo check --all-targets --locked
+      - run: cargo check --all-targets --locked --features wasm
