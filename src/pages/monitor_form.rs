@@ -141,7 +141,7 @@ impl Page for MonitorFormPage {
                 name: TextField::new(lens!(Editing => monitor.name))
                     .required()
                     .validator(Length::max(80))
-                    .validator(one_line)
+                    .validator(|text: &String| one_line(text))
                     .label(|_: &Editing| "Name"),
                 asked: Container::new(monitor_form_view::form::Asked {
                     what: Label::new(|editing: &Editing| address_label(editing.monitor.kind)),
@@ -225,11 +225,11 @@ impl Page for MonitorFormPage {
                 public: CheckBox::new(lens!(Editing => monitor.public)),
                 public_name: TextField::new(lens!(Editing => monitor.public_name))
                     .validator(Length::max(80))
-                    .validator(one_line)
+                    .validator(|text: &String| one_line(text))
                     .label(|_: &Editing| "Name shown there"),
                 public_group: TextField::new(lens!(Editing => monitor.public_group))
                     .validator(Length::max(80))
-                    .validator(one_line)
+                    .validator(|text: &String| one_line(text))
                     .label(|_: &Editing| "Group"),
                 messages: FeedbackPanel::new().without_next_page(),
                 save: Button::new_async(save),
@@ -283,9 +283,9 @@ fn choices(given: &[u32], now: u32) -> Vec<u32> {
 pub fn span(seconds: u32) -> String {
     let (count, unit) = match seconds {
         0 => return "no time".into(),
-        _ if seconds % DAY == 0 => (seconds / DAY, "day"),
-        _ if seconds % HOUR == 0 => (seconds / HOUR, "hour"),
-        _ if seconds % MINUTE == 0 => (seconds / MINUTE, "minute"),
+        _ if seconds.is_multiple_of(DAY) => (seconds / DAY, "day"),
+        _ if seconds.is_multiple_of(HOUR) => (seconds / HOUR, "hour"),
+        _ if seconds.is_multiple_of(MINUTE) => (seconds / MINUTE, "minute"),
         _ => (seconds, "second"),
     };
     if count == 1 {
@@ -318,7 +318,7 @@ fn readable<T>(read: Result<T, Unreadable>) -> Result<(), ValidationError> {
 }
 
 /// Refuses what a browser's field of one line never sends, and would break the subject of an email.
-fn one_line(text: &String) -> Result<(), ValidationError> {
+fn one_line(text: &str) -> Result<(), ValidationError> {
     if text.chars().any(char::is_control) {
         return Err(ValidationError::text("Write it in one line."));
     }
