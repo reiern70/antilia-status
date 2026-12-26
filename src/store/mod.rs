@@ -10,6 +10,8 @@ mod monitors;
 mod results;
 mod users;
 
+pub use monitors::Listed;
+
 use std::path::Path;
 use std::time::Duration;
 

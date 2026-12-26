@@ -1,9 +1,37 @@
 //! The monitors' settings (issue #8), and which are due (issue #5).
 
+use sqlx::SqliteConnection;
+
 use crate::monitor::Monitor;
 use crate::store::Store;
+use crate::{incidents, now};
+
+/// A monitor with what its last check found, for a list.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct Listed {
+    #[sqlx(flatten)]
+    pub monitor: Monitor,
+    /// `None` before the first check.
+    pub up: Option<bool>,
+}
 
 impl Store {
+    /// The first `limit` monitors, by name, whose name, address or group holds `text`; any when it is empty.
+    pub async fn monitors_with(&self, text: &str, limit: u32) -> Result<Vec<Listed>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT monitor.*, monitor_state.up
+             FROM monitor LEFT JOIN monitor_state ON monitor_state.monitor_id = monitor.id
+             WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(lower(address), lower(?1))
+                 OR instr(lower(public_group), lower(?1))
+             ORDER BY name COLLATE NOCASE, id
+             LIMIT ?2",
+        )
+        .bind(text)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await
+    }
+
     /// The settings of the monitor `id`.
     pub async fn monitor(&self, id: i64) -> Result<Option<Monitor>, sqlx::Error> {
         sqlx::query_as("SELECT * FROM monitor WHERE id = ?")
@@ -46,5 +74,148 @@ impl Store {
             .await?;
         write.commit().await?;
         Ok(id)
+    }
+
+    /// Writes the settings of `monitor`, but for its kind, `paused` and `report_key`, which do not change here. `false`,
+    /// and nothing written, when it is gone or was changed since the revision given.
+    pub async fn save_monitor(&self, monitor: &Monitor) -> Result<bool, sqlx::Error> {
+        let mut write = self.write().await?;
+        let before: Option<Monitor> = sqlx::query_as("SELECT * FROM monitor WHERE id = ? AND revision = ?")
+            .bind(monitor.id)
+            .bind(monitor.revision)
+            .fetch_optional(&mut *write)
+            .await?;
+        let Some(before) = before else { return Ok(false) };
+        sqlx::query(
+            "UPDATE monitor SET revision = revision + 1, name = ?, address = ?, interval_s = ?, timeout_s = ?,
+                 failures_to_open = ?, method = ?, statuses = ?, contains = ?, redirects = ?, cert_days = ?,
+                 expected_ip = ?, public = ?, public_name = ?, public_group = ?
+             WHERE id = ?",
+        )
+        .bind(&monitor.name)
+        .bind(&monitor.address)
+        .bind(monitor.interval_s)
+        .bind(monitor.timeout_s)
+        .bind(monitor.failures_to_open)
+        .bind(&monitor.method)
+        .bind(&monitor.statuses)
+        .bind(&monitor.contains)
+        .bind(monitor.redirects)
+        .bind(monitor.cert_days)
+        .bind(&monitor.expected_ip)
+        .bind(monitor.public)
+        .bind(&monitor.public_name)
+        .bind(&monitor.public_group)
+        .bind(monitor.id)
+        .execute(&mut *write)
+        .await?;
+        if checks_otherwise(&before, monitor) {
+            forget_last_result(&mut write, monitor.id).await?;
+        } else {
+            // The check that may be running records nothing, as the revision grew: another one takes its place.
+            check_now(&mut write, monitor.id).await?;
+        }
+        write.commit().await?;
+        Ok(true)
+    }
+
+    /// Pauses the monitor `id`, or resumes it. `false` when it is gone, or was so already.
+    pub async fn pause_monitor(&self, id: i64, paused: bool) -> Result<bool, sqlx::Error> {
+        let mut write = self.write().await?;
+        let changed =
+            sqlx::query("UPDATE monitor SET paused = ?1, revision = revision + 1 WHERE id = ?2 AND paused <> ?1")
+                .bind(paused)
+                .bind(id)
+                .execute(&mut *write)
+                .await?
+                .rows_affected()
+                == 1;
+        if changed {
+            if paused {
+                incidents::monitor_paused(&mut write, id, now()).await?;
+            }
+            forget_last_result(&mut write, id).await?;
+        }
+        write.commit().await?;
+        Ok(changed)
+    }
+
+    /// Gives the monitor `id`, a job that reports, another secret. `false` when it is gone, or is no such monitor.
+    pub async fn change_report_key(&self, id: i64, key: &str) -> Result<bool, sqlx::Error> {
+        let changed = sqlx::query("UPDATE monitor SET report_key = ? WHERE id = ? AND kind = 'report'")
+            .bind(key)
+            .bind(id)
+            .execute(self.pool())
+            .await?;
+        Ok(changed.rows_affected() == 1)
+    }
+
+    /// Deletes the monitor `id`, with its results and its incidents. `false` when it is gone already.
+    pub async fn delete_monitor(&self, id: i64) -> Result<bool, sqlx::Error> {
+        let deleted = sqlx::query("DELETE FROM monitor WHERE id = ?")
+            .bind(id)
+            .execute(self.pool())
+            .await?;
+        Ok(deleted.rows_affected() == 1)
+    }
+}
+
+/// Whether a check of `after` may find another thing than one of `before`: more than its names changed.
+fn checks_otherwise(before: &Monitor, after: &Monitor) -> bool {
+    let named_as_before = Monitor {
+        revision: before.revision,
+        name: before.name.clone(),
+        paused: before.paused,
+        report_key: before.report_key.clone(),
+        public: before.public,
+        public_name: before.public_name.clone(),
+        public_group: before.public_group.clone(),
+        ..after.clone()
+    };
+    named_as_before != *before
+}
+
+/// Has the scheduler plan the monitor `id` again.
+async fn check_now(write: &mut SqliteConnection, id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE monitor_state SET next_check_at = 0 WHERE monitor_id = ?")
+        .bind(id)
+        .execute(write)
+        .await?;
+    Ok(())
+}
+
+/// Forgets what the last check of the monitor `id` found, which is of other settings, and has it planned again.
+async fn forget_last_result(write: &mut SqliteConnection, id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE monitor_state SET next_check_at = 0, failures_in_row = 0, checked_at = NULL, up = NULL, millis = NULL,
+             reason = NULL, cert_expires_at = NULL
+         WHERE monitor_id = ?",
+    )
+    .bind(id)
+    .execute(write)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::monitor::Kind;
+
+    #[test]
+    fn a_name_checks_nothing_otherwise() {
+        let before = Monitor::new(Kind::Http);
+        let renamed = Monitor {
+            name: "Shop".into(),
+            public: true,
+            public_group: "Shops".into(),
+            ..before.clone()
+        };
+        assert!(!checks_otherwise(&before, &renamed));
+        let moved = Monitor {
+            address: "https://example.com".into(),
+            ..before.clone()
+        };
+        assert!(checks_otherwise(&before, &moved));
     }
 }
