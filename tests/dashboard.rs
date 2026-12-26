@@ -12,6 +12,7 @@ use antilia_status::now;
 use antilia_status::store::Recorded;
 use bails::push::{Audience, Push};
 use common::{Site, monitor};
+use http::StatusCode;
 
 /// Records a check of the monitor `id`, which took `millis`, or failed without them.
 async fn checked(site: &Site, id: i64, millis: Option<u32>) {
@@ -94,6 +95,7 @@ async fn a_push_renders_the_monitors_with_a_new_result_alone() {
     // A monitor the page does not have is left out: what a push says comes back through the browser.
     tell(&site, &[shop, 9_999, -1], false);
     site.tester.receive().await;
+    site.tester.assert_status(StatusCode::OK);
     assert_eq!(site.tester.ajax_answer().unwrap().updates.len(), 2);
     site.tester
         .assert_updated("board:totals")
