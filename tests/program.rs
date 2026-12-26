@@ -1,7 +1,9 @@
 //! The program as it is started, asked and stopped. Issue #19.
 
+use std::fs::Permissions;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -27,10 +29,11 @@ struct Running(Child);
 impl Running {
     /// Starts it, and waits until it listens.
     fn start(folder: &Path, address: SocketAddr) -> Self {
-        let child = program(folder, &address.to_string())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        Self::start_as(program(folder, &address.to_string()))
+    }
+
+    fn start_as(mut command: Command) -> Self {
+        let child = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut running = Self(child);
         let mut log = BufReader::new(running.0.stdout.take().unwrap());
         let mut line = String::new();
@@ -107,6 +110,44 @@ fn a_connection_that_stays_open_does_not_keep_it() {
     let mut stream = TcpStream::connect(address).unwrap();
     stream.write_all(b"GET / HTTP/1.1\r\nhost: loc").unwrap();
     assert!(running.stops_within(Duration::from_secs(9)));
+}
+
+#[test]
+fn its_plugins_are_looked_for_and_stop_with_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let plugins = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(plugins.path(), Permissions::from_mode(0o755)).unwrap();
+    let id = folder.path().join("id");
+    let script = format!("#!/bin/sh\necho $$ >{}\nsleep 60\n", id.display());
+    let path = plugins.path().join("slow.sh");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+
+    let address = free_address();
+    let mut command = program(folder.path(), &address.to_string());
+    command
+        .env("ANTILIA_PLUGINS", plugins.path())
+        .env("PATH", std::env::var_os("PATH").unwrap());
+    let running = Running::start_as(command);
+    let began = Instant::now();
+    let mut slow = String::new();
+    while !slow.ends_with('\n') {
+        assert!(began.elapsed() < Duration::from_secs(4), "it is run at the start");
+        std::thread::sleep(Duration::from_millis(10));
+        slow = std::fs::read_to_string(&id).unwrap_or_default();
+    }
+    let is_there = || {
+        let mut kill = Command::new("kill");
+        kill.args(["-0", slow.trim()]).stderr(Stdio::null());
+        kill.status().unwrap().success()
+    };
+    assert!(is_there());
+    assert!(running.stops_within(Duration::from_secs(4)));
+    let stopped = Instant::now();
+    while is_there() {
+        assert!(stopped.elapsed() < Duration::from_secs(2), "it stops with the server");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]

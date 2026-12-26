@@ -6,6 +6,8 @@
 //!
 //! To compile one in, write it as [`checks::tcp`](crate::checks::tcp) is, and name it in [`Plugins::built_in`].
 
+pub mod program;
+pub mod protocol;
 pub mod settings;
 
 use std::collections::HashSet;
@@ -27,6 +29,7 @@ use crate::checks::reach::{self, Policy};
 use crate::checks::{CheckResult, dns, tcp};
 use crate::figures::DAY;
 use crate::monitor::Monitor;
+use crate::plugins::program::Programs;
 use crate::plugins::settings::{Setting, Settings};
 
 /// One kind of thing to monitor.
@@ -204,7 +207,10 @@ impl Plugin for Report {
 
 /// The plugins there are, in the order the pages offer them. Clones share them.
 #[derive(Clone)]
-pub struct Plugins(Arc<[Arc<dyn Plugin>]>);
+pub struct Plugins {
+    compiled_in: Arc<[Arc<dyn Plugin>]>,
+    programs: Arc<Programs>,
+}
 
 impl Default for Plugins {
     fn default() -> Self {
@@ -242,16 +248,57 @@ impl Plugins {
             let id = plugin.about().id.as_str();
             assert!(ids.insert(id), "two plugins have the id “{id}”");
         }
-        Self(plugins.into())
+        Self {
+            compiled_in: plugins.into(),
+            programs: Arc::default(),
+        }
     }
 
+    /// The same, and `programs`.
+    #[must_use]
+    pub fn with_programs(self, programs: Programs) -> Self {
+        Self {
+            programs: Arc::new(programs),
+            ..self
+        }
+    }
+
+    pub fn programs(&self) -> &Arc<Programs> {
+        &self.programs
+    }
+
+    /// Those that can be used now: a program is one once it has described itself.
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Plugin>> {
-        self.0.iter()
+        let programs = self.programs.iter();
+        let programs = programs.filter_map(|(_, program)| program.known()?.as_ref().ok());
+        self.compiled_in.iter().chain(programs)
     }
 
     /// The plugin `id`; `None` when it is not there, as that of a monitor kept from before may not be.
     pub fn get(&self, id: &str) -> Option<&Arc<dyn Plugin>> {
         self.iter().find(|plugin| plugin.about().id == id)
+    }
+
+    /// The plugin `id`, waiting for a program to describe itself; or why it cannot be used, in a sentence.
+    pub async fn wait_for(&self, id: &str) -> Result<&Arc<dyn Plugin>, String> {
+        if let Some(program) = self.programs.get(id) {
+            program.describe().await;
+        }
+        self.get(id).ok_or_else(|| self.missing(id))
+    }
+
+    /// Why the plugin `id` cannot be used now, in a sentence.
+    pub fn missing(&self, id: &str) -> String {
+        if let Some(program) = self.programs.get(id) {
+            return match program.known() {
+                Some(Err(why)) => format!("The plugin “{id}” cannot be used: {why}."),
+                _ => format!("The plugin “{id}” has not described itself yet."),
+            };
+        }
+        match self.programs.missing(id) {
+            Some(why) => why.to_owned(),
+            None => format!("The plugin “{id}” is not there."),
+        }
     }
 
     /// What to warn of, at `now`, when what `monitor` watches expires at `expires_at`.

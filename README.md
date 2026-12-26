@@ -10,7 +10,7 @@ program to host yourself, written in Rust with [Bails](https://github.com/reiern
 
 - **Monitors**: an address and how often to check it: over HTTP (status, a text in the answer, the days left of the
   certificate), TCP (a port answers), DNS (a name has an address), or a job that reports by itself, and is late when it
-  does not.
+  does not. More kinds are [plugins](docs/plugins.md): a program of yours in any language.
 - **Dashboard**: each monitor's state, response times and uptime, live in the browser without a reload.
 - **Incidents**: opened after several failed checks in a row, closed when the service answers again, with notes you
   write for your users.

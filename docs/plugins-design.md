@@ -126,8 +126,8 @@ Reading them so writes nothing, so the monitor keeps its revision, its history a
 
 ## A monitor that cannot be checked
 
-Its plugin is not there or panicked, its settings no longer fit, or a program broke. Then no result is written: no failure is
-counted, no incident opens or closes, and the uptime has a gap. The state is a new one, "Cannot be
+Its plugin is not there or panicked, its settings no longer fit, or a program broke. Then no result is
+written: no failure is counted, no incident opens or closes, and the uptime has a gap. The state is a new one, "Cannot be
 checked", with the reason, for the administrator. The dashboard counts it apart, since a monitor that watches nothing
 must be seen. The public page says what it says of a monitor without a result. An incident that was open stays open:
 nobody knows that it ended. It is tried again at each interval, and a result ends it.
@@ -152,18 +152,13 @@ is `program-` and the file's name without its extension. The prefix keeps a prog
 compiled-in kind. Two files whose names differ in the extension alone are both refused. So is a file, or a folder, that
 others than its owner may write. No page installs, names or changes one.
 
-The programs describe themselves beside each other, and the server does not wait for them to answer its pages: until one
-has, its monitors are not due. One that is refused, is too slow or answers nonsense is named in the log with the number
-of monitors that use it, which then cannot be checked, for that reason. It is asked again at the next start.
+The programs describe themselves beside each other, and the server does not wait for them to answer its pages: a check that
+is due meanwhile waits for the program it needs. One that is refused, is too slow or answers nonsense is named in the log
+with the number of monitors that use it, which then cannot be checked, for that reason. It is asked again at the next start.
 
-The program is run once for each request, with one word as its argument, and answers one JSON object:
-
-| Run as | Reads | Writes |
-|---|---|---|
-| `describe`, at the start | nothing | `{"protocol": 1, "name": …, "settings": […]}` |
-| `check` | `{"protocol": 1, "settings": {…}, "timeout_s": 10}` | `{"up": true, "millis": 12}`, `{"up": false, "reason": …}` or `{"cannot_check": …}`, with `status` and `expires_at` if it has them |
-
-An exit code other than 0, or an answer that cannot be read, is "cannot be checked".
+The program is run once for each request, `describe` or `check`, reads JSON and answers one JSON object.
+[plugins.md](plugins.md) has the whole of it. An exit code other than 0, or an answer that cannot be read, is "cannot be
+checked".
 
 - **Time**: 5 seconds to describe itself, the monitor's limit for a check. Then it is killed.
 - **Output**: 64 KiB. More is "cannot be checked", and it is killed. The last 4 KiB of its error output go to the log.
@@ -173,8 +168,8 @@ An exit code other than 0, or an answer that cannot be read, is "cannot be check
 - **Secrets**: the settings go in by its input, never by arguments or the environment, which other users of the machine
   can see. A secret that comes back in a reason or in the error output is taken out.
 
-None of this is a sandbox: a program is trusted code. It runs as the server's user, so it can read the database, the kept secret and, on
-Linux, the server's own environment by way of `/proc`; and the block on private addresses does not hold it. The guide
+None of this is a sandbox: a program is trusted code. It runs as the server's user, so it can read the database, the kept
+secret and, on Linux, the server's own environment by way of `/proc`; and the block on private addresses does not hold it. The guide
 says so before anything else, and `docs/installing.md` has the folder belong to root and read-only for the server, with
 systemd and with Docker. The Docker image has no shell and no interpreter: there a plugin is a static binary, or
 the image is built upon.

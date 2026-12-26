@@ -3,6 +3,7 @@
 //! What it checks is kept with a new monitor and never changes, as its history would tell of two things. The fields of
 //! its settings are made from what its plugin declares: this page knows no plugin.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use bails::form::{Length, Level, Range, ValidationError};
 use bails::{
     BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DataPage, DropDownChoice, Error, ErrorKind,
     EventContext, FeedbackPanel, Form, Handle, InState, Label, Lens, Link, ListView, Loaded, PageContext, PageLink,
-    RepeatingView, Result, TextField, lens, template,
+    PasswordField, RepeatingView, Result, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,9 +21,10 @@ use crate::checks::{CheckResult, Checker, PLUGIN_FAILED};
 use crate::monitor::{Monitor, Unreadable};
 use crate::pages::monitors::MonitorsPage;
 use crate::pages::{admin_layout, database, plugins, store, time};
-use crate::plugins::settings::{Field, Setting, Value};
+use crate::plugins::settings::{Field, Setting, Settings, Value};
 use crate::plugins::{Expires, Outcome, Plugin, Results};
 use crate::reports;
+use crate::store::Store;
 
 const MINUTE: u32 = 60;
 const HOUR: u32 = 60 * MINUTE;
@@ -85,6 +87,10 @@ struct MonitorFormView;
 #[template("setting_input.html")]
 struct SettingInput;
 
+/// The field of a secret, which never has one in it.
+#[template("setting_secret.html")]
+struct SettingSecret;
+
 #[template("setting_choice.html")]
 struct SettingChoice;
 
@@ -101,10 +107,16 @@ pub struct MonitorFormParams {
 /// What the page keeps between requests.
 #[derive(Serialize, Deserialize)]
 pub struct Editing {
-    /// The settings, without the secret of a job.
+    /// The settings, without the secret of a job, and without those that are secrets: [`whole`] puts them back.
     monitor: Monitor,
+    /// The secrets that are written, by the ids of their settings: never stored with the page's state.
+    #[serde(skip)]
+    secrets: BTreeMap<String, String>,
     /// The address a saved job calls.
     call: Option<String>,
+    /// Whether the plugin was not there when the page was opened, so that `monitor` has none of its settings. The page
+    /// stays without it then: a program may describe itself meanwhile, and what is not here must not be saved as empty.
+    without_plugin: bool,
 }
 
 /// What each request looks up.
@@ -113,6 +125,10 @@ pub struct Known {
     plugin: Option<Arc<dyn Plugin>>,
     /// The id and the name of each plugin.
     kinds: Vec<(String, String)>,
+    /// Why there is no plugin.
+    missing: String,
+    /// The settings that have a secret kept.
+    kept: Vec<String>,
 }
 
 type Shown = Loaded<Editing, Known>;
@@ -134,7 +150,9 @@ impl DataPage for MonitorFormPage {
             let plugin = plugin.ok_or_else(|| Error::new(ErrorKind::NotFound, "there is no such plugin"))?;
             return Ok(Editing {
                 monitor: Monitor::new(plugin.about()),
+                secrets: BTreeMap::new(),
                 call: None,
+                without_plugin: false,
             });
         };
         let mut monitor = store(cx.extension())?
@@ -142,20 +160,57 @@ impl DataPage for MonitorFormPage {
             .await
             .map_err(database)?
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "there is no such monitor"))?;
-        if let Some(plugin) = plugins.get(&monitor.kind) {
-            monitor.settings = monitor.settings.in_form(&plugin.about().settings);
-        }
+        // Without the plugin nobody knows which of them are secrets.
+        let plugin = plugins.get(&monitor.kind);
+        let without_plugin = plugin.is_none();
+        monitor.settings = match plugin {
+            Some(plugin) => {
+                let declared = &plugin.about().settings;
+                let mut settings = monitor.settings.in_form(declared);
+                for secret in declared.iter().filter(|setting| setting.is_secret()) {
+                    settings.remove(&secret.id);
+                }
+                settings
+            }
+            None => Settings::default(),
+        };
         let key = monitor.report_key.take();
         Ok(Editing {
             monitor,
+            secrets: BTreeMap::new(),
             call: key.map(|key| cx.full_url(&reports::path(&key))),
+            without_plugin,
         })
     }
 
     async fn load(editing: &Editing, cx: &PageContext<'_>) -> Result<Known> {
         let plugins = plugins(cx.extension())?;
+        let kind = &editing.monitor.kind;
+        let there = plugins.get(kind).cloned();
+        let missing = if there.is_some() {
+            format!("The plugin “{kind}” is there only now: open this page again to see its settings.")
+        } else {
+            format!("{} So this cannot be checked.", plugins.missing(kind))
+        };
+        let plugin = there.filter(|_| !editing.without_plugin);
+        let declared = plugin.iter().flat_map(|plugin| &plugin.about().settings);
+        let secrets: Vec<&Setting> = declared.filter(|setting| setting.is_secret()).collect();
+        let kept = if secrets.is_empty() || editing.monitor.id == 0 {
+            None
+        } else {
+            let store = store(cx.extension())?;
+            store.monitor(editing.monitor.id).await.map_err(database)?
+        };
+        let is_kept = |id: &String| kept.as_ref().is_some_and(|kept| !kept.settings.text(id).is_empty());
+        let kept = secrets
+            .iter()
+            .map(|setting| setting.id.clone())
+            .filter(is_kept)
+            .collect();
         Ok(Known {
-            plugin: plugins.get(&editing.monitor.kind).cloned(),
+            kept,
+            missing,
+            plugin,
             kinds: plugins
                 .iter()
                 .map(|plugin| (plugin.about().id.clone(), plugin.about().name.clone()))
@@ -210,13 +265,8 @@ impl DataPage for MonitorFormPage {
                     .validator(Length::max(80))
                     .validator(|text: &String| one_line(text))
                     .label(|_: &Shown| "Name"),
-                gone: Label::new(|page: &Shown| {
-                    format!(
-                        "The plugin “{}” is not there, so this cannot be checked. Its settings stay as they are.",
-                        page.monitor.kind
-                    )
-                })
-                .visible_when(move |_: &Shown| !is_there),
+                gone: Label::new(|page: &Shown| format!("{} Its settings stay as they are.", page.data().missing))
+                    .visible_when(move |_: &Shown| !is_there),
                 settings: fields(page),
                 check: Container::new(monitor_form_view::form::Check {
                     interval: DropDownChoice::new(InState(lens!(Editing => monitor.interval_s)), |page: &Shown| {
@@ -326,6 +376,26 @@ lens_of_setting!(TextOf, Text, String);
 lens_of_setting!(NumberOf, Number, i64);
 lens_of_setting!(FlagOf, Flag, bool);
 
+/// What is written into the field of the secret with this id.
+struct SecretOf(String);
+
+impl Lens<Editing> for SecretOf {
+    type Target = String;
+
+    fn get<'s>(&self, editing: &'s Editing) -> Option<&'s String> {
+        static NONE: String = String::new();
+        Some(editing.secrets.get(&self.0).unwrap_or(&NONE))
+    }
+
+    fn get_mut<'s>(&self, editing: &'s mut Editing) -> Option<&'s mut String> {
+        Some(editing.secrets.entry(self.0.clone()).or_default())
+    }
+
+    fn place(&self, _editing: &Editing) -> Option<String> {
+        Some(place_of(&self.0))
+    }
+}
+
 fn place_of(setting: &str) -> String {
     format!("settings.{setting}")
 }
@@ -375,6 +445,23 @@ fn add_field(fields: &mut RepeatingView<Shown>, setting: &Setting) {
                     value: value
                         .label(label())
                         .set_attribute("placeholder", move |_: &Shown| example.clone()),
+                    help: help(),
+                },
+            );
+        }
+        Field::Secret { longest } => {
+            let kept = id.clone();
+            fields.push(
+                id.clone(),
+                SettingSecret {
+                    label: Label::new(label()),
+                    // Whether it is required depends on whether one is kept, which `whole` looks at.
+                    value: PasswordField::new(InState(SecretOf(id)))
+                        .optional()
+                        .max_length(*longest)
+                        .validator(|text: &String| one_line(text))
+                        .label(label()),
+                    kept: Container::empty().visible_when(move |page: &Shown| page.data().kept.contains(&kept)),
                     help: help(),
                 },
             );
@@ -494,13 +581,73 @@ fn save<'a>(page: &'a mut Shown, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, 
     })
 }
 
+/// The monitor of the form with its secrets: those that are written, else those kept. A kept one goes nowhere else than
+/// where it was meant to go, so it must be written again once a setting that leads there changed. The error is for the
+/// person who fills in the form.
+async fn whole(page: &mut Shown, store: &Store) -> Result<std::result::Result<Monitor, String>> {
+    let typed = std::mem::take(&mut page.secrets);
+    let mut monitor = page.monitor.clone();
+    let declared = page.data().plugin.as_ref().map(|plugin| &plugin.about().settings);
+    if declared.is_some_and(|declared| !declared.iter().any(Setting::is_secret)) {
+        return Ok(Ok(monitor));
+    }
+    let kept = match monitor.id {
+        0 => None,
+        id => store.monitor(id).await.map_err(database)?,
+    };
+    let Some(declared) = declared else {
+        // Its settings are those of a plugin that is not there: they stay.
+        if let Some(kept) = kept {
+            monitor.settings = kept.settings;
+        }
+        return Ok(Ok(monitor));
+    };
+    let kept = kept.map(|kept| kept.settings.as_declared(declared));
+    let moved = declared.iter().find(|setting| {
+        let is_other = |kept: &Settings| kept.get(&setting.id) != monitor.settings.get(&setting.id);
+        setting.leads && kept.as_ref().is_some_and(is_other)
+    });
+    for secret in declared.iter().filter(|setting| setting.is_secret()) {
+        let typed = typed.get(&secret.id).filter(|typed| !typed.is_empty());
+        let old = kept
+            .as_ref()
+            .map(|kept| kept.text(&secret.id))
+            .filter(|old| !old.is_empty());
+        let value = match (typed, old, moved) {
+            (Some(typed), ..) => typed.as_str(),
+            (None, Some(_), Some(moved)) => {
+                return Ok(Err(format!(
+                    "Write “{}” again: “{}” changed, and it goes to no other place than the one it was written for.",
+                    secret.label, moved.label
+                )));
+            }
+            (None, Some(old), None) => old,
+            (None, None, _) if secret.required => return Ok(Err(format!("{} is required.", secret.label))),
+            (None, None, _) => "",
+        };
+        monitor.settings.set(&secret.id, value);
+    }
+    Ok(Ok(monitor))
+}
+
 /// Saves the monitor and leaves for the list; for a new one whose results come in, to the address where they do.
 async fn store_monitor(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()> {
     let store = store(cx.extension())?;
+    if page.data().plugin.is_none() && !page.without_plugin {
+        // It went while the page was open, and what was written into its fields with it.
+        cx.error(format!("Not saved: {} Open this page again.", page.data().missing));
+        return Ok(());
+    }
     if let Some(plugin) = page.data().plugin.clone() {
         page.monitor.address = plugin.address(&page.monitor.settings);
     }
-    let monitor = &page.monitor;
+    let monitor = match whole(page, &store).await? {
+        Ok(monitor) => monitor,
+        Err(wrong) => {
+            cx.error(wrong);
+            return Ok(());
+        }
+    };
     if monitor.id == 0 {
         let is_reported = is_reported(page);
         let mut added = monitor.clone();
@@ -519,7 +666,7 @@ async fn store_monitor(page: &mut Shown, cx: &mut EventContext<'_>) -> Result<()
             cx.redirect::<MonitorsPage>(())
         };
     }
-    if store.save_monitor(monitor).await.map_err(database)? {
+    if store.save_monitor(&monitor).await.map_err(database)? {
         ring(cx);
         cx.notify(Level::Success, format!("{} was saved.", monitor.name));
         return cx.redirect::<MonitorsPage>(());
@@ -536,7 +683,16 @@ fn test<'a>(page: &'a mut Shown, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, 
         };
         let plugin = page.data().plugin.clone();
         let expires = plugin.as_ref().and_then(|plugin| plugin.about().expires.as_ref());
-        match checker.check(&page.monitor).await {
+        let monitor = match store(cx.extension()) {
+            Ok(store) => whole(page, &store).await,
+            Err(error) => Err(error),
+        };
+        let monitor = match monitor {
+            Ok(Ok(monitor)) => monitor,
+            Ok(Err(wrong)) => return cx.error(wrong),
+            Err(error) => return cx.fail(error),
+        };
+        match checker.check(&monitor).await {
             Outcome::Found(found) if found.up => cx.success(said(&found, expires)),
             Outcome::Found(found) => cx.error(said(&found, expires)),
             Outcome::CannotCheck(reason) => cx.error(format!("It cannot be checked: {reason}")),

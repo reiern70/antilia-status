@@ -101,10 +101,12 @@ impl Checker {
     }
 
     async fn check_or_panic(&self, monitor: &Monitor) -> Outcome {
-        let checked_at = now();
-        let Some(plugin) = self.plugins.get(&monitor.kind) else {
-            return Outcome::CannotCheck(format!("The plugin “{}” is not there.", monitor.kind));
+        let plugin = match self.plugins.wait_for(&monitor.kind).await {
+            Ok(plugin) => plugin,
+            Err(why) => return Outcome::CannotCheck(why),
         };
+        // A program may have been waited for.
+        let checked_at = now();
         let declared = &plugin.about().settings;
         let settings = monitor.settings.as_declared(declared);
         // The reason names the setting and never has its value, which may be a secret of an older declaration.

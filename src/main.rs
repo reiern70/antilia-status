@@ -13,6 +13,8 @@ use antilia_status::bell::Bell;
 use antilia_status::checks::Checker;
 use antilia_status::config::{DataFolder, Settings};
 use antilia_status::login;
+use antilia_status::plugins::Plugins;
+use antilia_status::plugins::program::Programs;
 use antilia_status::scheduler;
 use antilia_status::store::{self, Store};
 use axum::Router;
@@ -136,7 +138,14 @@ async fn serve(
         .map_err(|error| format!("the database {} could not be opened: {error}", path.display()))?;
 
     let bell = Bell::default();
+    let plugins = match &settings.plugins {
+        Some(folder) => Plugins::built_in().with_programs(Programs::of(folder)),
+        None => Plugins::built_in(),
+    };
+    // Dropped with everything else, it stops those that still run.
+    let _describing = describe(&plugins, &store);
     let checker = Checker {
+        plugins,
         policy: settings.policy.clone(),
         ..Checker::default()
     };
@@ -196,6 +205,33 @@ async fn serve(
         tracing::warn!("the databases were still in use");
     }
     ended
+}
+
+/// Has the programs of `plugins` describe themselves, beside each other: neither the pages nor the other monitors wait for
+/// one that is slow. The log tells what became of each.
+fn describe(plugins: &Plugins, store: &Store) -> JoinSet<()> {
+    let mut describing = JoinSet::new();
+    let ids: Vec<String> = plugins.programs().iter().map(|(id, _)| id.to_owned()).collect();
+    for id in ids {
+        let (programs, store) = (plugins.programs().clone(), store.clone());
+        describing.spawn(async move {
+            let Some(program) = programs.get(&id) else {
+                return;
+            };
+            match program.describe().await {
+                Ok(plugin) => tracing::info!("the plugin “{id}” is there: {}", plugin.about().name),
+                Err(why) => match store.count_monitors_of(&id).await {
+                    Ok(count) => {
+                        tracing::error!(
+                            "the plugin “{id}” cannot be used, nor the {count} monitors that need it: {why}"
+                        );
+                    }
+                    Err(error) => tracing::error!("the plugin “{id}” cannot be used: {why}; its monitors: {error}"),
+                },
+            }
+        });
+    }
+    describing
 }
 
 /// The most pages of 4 KiB of the file of the sessions, 512 MiB.
