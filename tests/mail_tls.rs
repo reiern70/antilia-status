@@ -18,10 +18,7 @@ use tokio_rustls::TlsAcceptor;
 /// A mail server for `localhost` that tells each line it reads.
 async fn serve(certificate: &rcgen::CertifiedKey<rcgen::KeyPair>, told: mpsc::UnboundedSender<String>) -> MailServer {
     let key = PrivateKeyDer::Pkcs8(certificate.signing_key.serialize_der().into());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .unwrap()
+    let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(vec![certificate.cert.der().clone()], key)
         .unwrap();

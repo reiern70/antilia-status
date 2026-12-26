@@ -2,8 +2,8 @@
 
 use bails::form::{Length, Range, ValidationError};
 use bails::{
-    BoxFuture, Button, Component, Container, DataPage, DropDownChoice, EventContext, FeedbackPanel, Form, InState,
-    Label, Link, ListView, Loaded, PageContext, PageLink, PasswordField, Result, TextField, lens, template,
+    BoxFuture, Button, Component, ComponentExt, Container, DataPage, DropDownChoice, EventContext, FeedbackPanel, Form,
+    InState, Label, Link, ListView, Loaded, PageContext, PageLink, PasswordField, Result, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
