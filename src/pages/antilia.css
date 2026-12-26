@@ -130,15 +130,8 @@ summary.button::-webkit-details-marker { display: none; }
 .bails-feedback .bails-feedback-success { border-color: var(--up); }
 .bails-feedback .bails-feedback-warning { border-color: var(--partial); }
 .bails-feedback .bails-feedback-error { border-color: var(--down); }
-.monitors-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .75rem; margin-bottom: 1rem; }
-.monitors { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
-.monitors li { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; gap: .5rem 1rem; align-items: start; }
-.monitors p { margin: 0; }
-.monitors-what, .monitor-call code { overflow-wrap: anywhere; }
-.monitors-what .soft, .monitors-state .soft { display: block; }
+.monitor-call code { overflow-wrap: anywhere; }
 .monitors-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: start; }
-.monitors-actions details[open] { flex-basis: 100%; }
-.monitors-actions details p { padding-top: .5rem; max-width: 20rem; }
 .monitor-kinds { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 .monitor-call { max-width: 40rem; margin-bottom: 1rem; }
 .monitor-call h2 { font-size: 1.1rem; margin: 0; }
@@ -148,9 +141,6 @@ summary.button::-webkit-details-marker { display: none; }
 .monitor-form label { display: block; }
 .monitor-form input:not([type="checkbox"]), .monitor-form select { display: block; width: 100%; margin-top: .25rem; }
 .monitor-form small { color: var(--soft); }
-@media (max-width: 45rem) {
-  .monitors li { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* Maintenance */
 .maintenance-list { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
