@@ -14,6 +14,7 @@ mod steps;
 mod users;
 
 pub use maintenance::{MaintainedMonitor, PlannedMaintenance};
+pub use channels::{Delivery, Waiting};
 
 use std::path::Path;
 use std::time::Duration;
