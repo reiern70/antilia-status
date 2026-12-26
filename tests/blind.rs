@@ -69,12 +69,18 @@ async fn it_is_told_once_and_again_when_it_is_checked() {
 
     // A failure too says that it is checked. Its incident opens with the next one.
     let failed = CheckResult::down(now(), "No answer.");
-    assert_eq!(store.record(&shop, &failed).await.unwrap(), Recorded::Kept(Some(Closed)));
+    assert_eq!(
+        store.record(&shop, &failed).await.unwrap(),
+        Recorded::Kept(Some(Closed))
+    );
     assert_eq!(told(&store).await, [(true, Opened), (true, Closed)]);
     // That it is checked again waits for that it was not.
     assert_eq!(store.first_deliveries().await.unwrap()[0].event, Opened);
     let failed = CheckResult::down(now(), "No answer.");
-    assert_eq!(store.record(&shop, &failed).await.unwrap(), Recorded::Kept(Some(Opened)));
+    assert_eq!(
+        store.record(&shop, &failed).await.unwrap(),
+        Recorded::Kept(Some(Opened))
+    );
 
     site.tester.start::<AlertsPage>(()).await;
     site.tester
@@ -131,5 +137,8 @@ async fn a_maintenance_does_not_count() {
     }
     assert_eq!(told(store).await, []);
     let known = store.state(shop.id).await.unwrap().unwrap();
-    assert_eq!((known.cannot_check.as_deref(), known.cannot_check_in_row), (Some(REASON), 0));
+    assert_eq!(
+        (known.cannot_check.as_deref(), known.cannot_check_in_row),
+        (Some(REASON), 0)
+    );
 }

@@ -419,14 +419,23 @@ mod tests {
         };
         let (subject, body) = text(&blind(IncidentEvent::Opened));
         assert_eq!(subject, "Cannot be checked: Shop");
-        assert!(body.starts_with("Shop cannot be checked since 2026-12-26 14:05 UTC."), "{body}");
-        assert!(body.ends_with("\n\nReason: The plugin “ping” is not there.\n"), "{body}");
+        assert!(
+            body.starts_with("Shop cannot be checked since 2026-12-26 14:05 UTC."),
+            "{body}"
+        );
+        assert!(
+            body.ends_with("\n\nReason: The plugin “ping” is not there.\n"),
+            "{body}"
+        );
         let (subject, body) = text(&blind(IncidentEvent::Closed));
         assert_eq!(subject, "Checked again: Shop");
         assert!(body.ends_with("2026-12-26 16:10 UTC, for 2 h 5 min.\n"), "{body}");
         // Another id than the incident of the same number has.
         let email = written(&blind(IncidentEvent::Opened));
-        assert!(email.contains("Message-ID: <blind-opened.7.1798293900000.3@example.com>"), "{email}");
+        assert!(
+            email.contains("Message-ID: <blind-opened.7.1798293900000.3@example.com>"),
+            "{email}"
+        );
     }
 
     #[test]
