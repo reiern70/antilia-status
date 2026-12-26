@@ -3,8 +3,8 @@
 use bails::form::{Equal, Length};
 use bails::sign_in::SignOut;
 use bails::{
-    BoxFuture, Button, Component, Error, ErrorKind, EventContext, FeedbackPanel, Form, Label, Page, PageContext,
-    PasswordField, Result, lens, template,
+    BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, FeedbackPanel, Form, Label, Page,
+    PageContext, PasswordField, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
