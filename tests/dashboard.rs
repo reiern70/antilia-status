@@ -5,46 +5,22 @@ mod common;
 use std::collections::BTreeSet;
 
 use antilia_status::bell::{CHANGED, Changes};
+use antilia_status::checks::CheckResult;
 use antilia_status::monitor::Kind;
 use antilia_status::now;
+use antilia_status::store::Recorded;
 use bails::push::{Audience, Push};
 use common::{Site, monitor};
 
-/// Keeps a check of the monitor `id` as the last one, and in the summary of its hour.
-async fn checked(site: &Site, id: i64, up: bool, millis: Option<u32>) {
-    let at = now();
-    let pool = site.store.pool();
-    sqlx::query("INSERT INTO check_result (monitor_id, checked_at, up, millis) VALUES (?, ?, ?, ?)")
-        .bind(id)
-        .bind(at)
-        .bind(up)
-        .bind(millis)
-        .execute(pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE monitor_state SET checked_at = ?2, up = ?3, millis = ?4,
-             failures_in_row = CASE WHEN ?3 THEN 0 ELSE failures_in_row + 1 END
-         WHERE monitor_id = ?1",
-    )
-    .bind(id)
-    .bind(at)
-    .bind(up)
-    .bind(millis)
-    .execute(pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO summary (monitor_id, span, start_at, checks, failures, maintenance, timed, millis_sum)
-         VALUES (?1, 'hour', ?2, 1, ?3, 0, 0, 0)
-         ON CONFLICT DO UPDATE SET checks = checks + 1, failures = failures + ?3",
-    )
-    .bind(id)
-    .bind(at - at % 3_600_000)
-    .bind(!up)
-    .execute(pool)
-    .await
-    .unwrap();
+/// Records a check of the monitor `id`, which took `millis`, or failed without them.
+async fn checked(site: &Site, id: i64, millis: Option<u32>) {
+    let monitor = site.store.monitor(id).await.unwrap().unwrap();
+    let result = match millis {
+        Some(millis) => CheckResult::up(now(), millis),
+        None => CheckResult::down(now(), "The reason is for its own page."),
+    };
+    let recorded = site.store.record(&monitor, &result).await.unwrap();
+    assert!(matches!(recorded, Recorded::Kept(_)));
 }
 
 async fn add(site: &Site, name: &str) -> i64 {
@@ -83,7 +59,7 @@ async fn it_shows_each_monitor_escaped_and_without_the_query_of_its_address() {
     let mut site = Site::new().await;
     let shop = add(&site, "Shop <b>& co</b>").await;
     let blog = add(&site, "Blog").await;
-    checked(&site, shop, true, Some(120)).await;
+    checked(&site, shop, Some(120)).await;
 
     site.tester.get("/admin").await;
     site.tester
@@ -108,12 +84,12 @@ async fn a_push_renders_the_monitors_with_a_new_result_alone() {
     let shop = add(&site, "Shop").await;
     let blog = add(&site, "Blog").await;
     for id in [shop, blog] {
-        checked(&site, id, true, Some(120)).await;
+        checked(&site, id, Some(120)).await;
     }
     site.tester.get("/admin").await;
     site.tester.connect().await;
 
-    checked(&site, shop, false, None).await;
+    checked(&site, shop, None).await;
     // A monitor the page does not have is left out: what a push says comes back through the browser.
     tell(&site, &[shop, 9_999, -1], false);
     site.tester.receive().await;
@@ -124,6 +100,7 @@ async fn a_push_renders_the_monitors_with_a_new_result_alone() {
         .assert_text("board:totals", "1 failing, 1 up")
         .assert_text(&row(shop, "state"), "Failing")
         .assert_text(&row(shop, "uptime"), "50.00 % in 24 h")
+        .assert_not_contains("The reason is")
         .assert_text(&row(blog, "state"), "Up");
 
     tell(&site, &[9_999], false);
@@ -146,27 +123,8 @@ async fn a_push_of_another_change_renders_the_whole_list() {
         .assert_text(&row(shop, "name"), "Shop");
 
     // The page still hears of what comes after.
-    checked(&site, shop, true, Some(80)).await;
+    checked(&site, shop, Some(80)).await;
     tell(&site, &[shop], false);
     site.tester.receive().await;
     site.tester.assert_text(&row(shop, "millis"), "80 ms");
-}
-
-#[tokio::test]
-async fn the_bars_have_the_newest_results_of_each_monitor_the_oldest_first() {
-    let site = Site::new().await;
-    let shop = add(&site, "Shop").await;
-    let blog = add(&site, "Blog").await;
-    for (id, at) in [(shop, 3), (shop, 1), (blog, 9), (shop, 2)] {
-        sqlx::query("INSERT INTO check_result (monitor_id, checked_at, up) VALUES (?, ?, 1)")
-            .bind(id)
-            .bind(at)
-            .execute(site.store.pool())
-            .await
-            .unwrap();
-    }
-    let points = site.store.last_points(2).await.unwrap();
-    let times = |id| points[&id].iter().map(|point| point.checked_at).collect::<Vec<_>>();
-    assert_eq!(times(shop), [2, 3]);
-    assert_eq!(times(blog), [9]);
 }

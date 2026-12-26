@@ -13,13 +13,13 @@ use bails::{
 use crate::bell::{CHANGED, Changes};
 use crate::chart::{self, BARS, Point};
 use crate::checks::certificate;
-use crate::figures::{DAY, percent};
+use crate::figures::{DAY, Summary, percent};
 use crate::monitor::Kind;
 use crate::now;
 use crate::pages::monitor::MonitorPage;
 use crate::pages::monitors::MonitorsPage;
 use crate::pages::{Id, admin_layout, database, store};
-use crate::store::{Store, Watched};
+use crate::store::{Span, Store, Watched};
 
 const BOARD: Handle = Handle::new();
 
@@ -37,6 +37,7 @@ pub struct Board {
 
 struct Row {
     watched: Watched,
+    last_day: Summary,
     points: Vec<Point>,
     now: i64,
 }
@@ -59,13 +60,13 @@ enum State {
 
 impl State {
     fn of(watched: &Watched) -> Self {
-        match (watched.monitor.paused, watched.up) {
+        match (watched.monitor.paused, watched.state.up) {
             (true, _) => Self::Paused,
             (_, None) => Self::Waiting,
             (_, Some(true)) => Self::Up,
             // Failures are counted outside maintenance alone.
-            (_, Some(false)) if watched.failures_in_row == 0 => Self::Maintenance,
-            (_, Some(false)) if watched.failures_in_row < watched.monitor.failures_to_open => Self::Failing,
+            (_, Some(false)) if watched.state.failures_in_row == 0 => Self::Maintenance,
+            (_, Some(false)) if watched.state.failures_in_row < watched.monitor.failures_to_open => Self::Failing,
             (_, Some(false)) => Self::Down,
         }
     }
@@ -95,14 +96,14 @@ impl State {
 
 impl Row {
     fn millis(&self) -> String {
-        match (State::of(&self.watched), self.watched.millis) {
+        match (State::of(&self.watched), self.watched.state.millis) {
             (State::Up, Some(millis)) => format!("{millis} ms"),
             _ => "–".into(),
         }
     }
 
     fn uptime(&self) -> String {
-        let uptime = self.watched.last_day.uptime();
+        let uptime = self.last_day.uptime();
         uptime.map_or_else(|| "–".into(), |uptime| format!("{} in 24 h", percent(uptime)))
     }
 
@@ -118,7 +119,11 @@ impl Row {
     /// What there is to say of the certificate, when it ends soon.
     fn certificate(&self) -> Option<String> {
         let monitor = &self.watched.monitor;
-        let expires_at = self.watched.cert_expires_at.filter(|_| monitor.kind == Kind::Http);
+        let expires_at = self
+            .watched
+            .state
+            .cert_expires_at
+            .filter(|_| monitor.kind == Kind::Http);
         certificate::warning(expires_at, monitor.cert_days, self.now)
     }
 
@@ -149,15 +154,21 @@ fn of<T: Default + 'static>(id: i64, read: fn(&Row) -> T) -> impl Fn(&View) -> T
 }
 
 async fn load(store: &Store, now: i64) -> Result<Board, sqlx::Error> {
-    let watched = store.watched(now - DAY).await?;
-    let mut points = store.last_points(BARS).await?;
-    let order = watched.iter().map(|watched| watched.monitor.id).collect();
+    let watched = store.watched().await?;
+    let order: Vec<i64> = watched.iter().map(|watched| watched.monitor.id).collect();
+    let mut hours = store.summaries_of(&order, Span::Hour, now - DAY, now + 1).await?;
+    let mut points = store.last_points(&order, BARS as u32).await?;
     let rows = watched
         .into_iter()
         .map(|watched| {
             let id = watched.monitor.id;
-            let points = points.remove(&id).unwrap_or_default();
-            (id, Row { watched, points, now })
+            let row = Row {
+                watched,
+                last_day: Summary::sum(hours.remove(&id).unwrap_or_default()),
+                points: points.remove(&id).unwrap_or_default(),
+                now,
+            };
+            (id, row)
         })
         .collect();
     Ok(Board { order, rows })
@@ -245,33 +256,34 @@ impl DataPage for DashboardPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::figures::Summary;
     use crate::monitor::Monitor;
+    use crate::store::MonitorState;
 
-    fn watched() -> Watched {
+    fn watched(up: Option<bool>, failures_in_row: u32) -> Watched {
         Watched {
             monitor: Monitor::new(Kind::Http),
-            failures_in_row: 0,
-            up: Some(true),
-            millis: Some(120),
-            cert_expires_at: None,
-            last_day: Summary::default(),
+            state: MonitorState {
+                monitor_id: 0,
+                next_check_at: 0,
+                failures_in_row,
+                checked_at: None,
+                up,
+                millis: None,
+                reason: None,
+                cert_expires_at: None,
+                reported_at: None,
+            },
         }
     }
 
     #[test]
     fn a_monitor_is_down_after_the_failures_that_open_an_incident() {
-        let failed = |failures_in_row| Watched {
-            up: Some(false),
-            failures_in_row,
-            ..watched()
-        };
-        assert_eq!(State::of(&watched()), State::Up);
-        assert_eq!(State::of(&failed(0)), State::Maintenance);
-        assert_eq!(State::of(&failed(2)), State::Failing);
-        assert_eq!(State::of(&failed(3)), State::Down);
-        assert_eq!(State::of(&Watched { up: None, ..watched() }), State::Waiting);
-        let mut paused = failed(3);
+        assert_eq!(State::of(&watched(None, 0)), State::Waiting);
+        assert_eq!(State::of(&watched(Some(true), 0)), State::Up);
+        assert_eq!(State::of(&watched(Some(false), 0)), State::Maintenance);
+        assert_eq!(State::of(&watched(Some(false), 2)), State::Failing);
+        assert_eq!(State::of(&watched(Some(false), 3)), State::Down);
+        let mut paused = watched(Some(false), 3);
         paused.monitor.paused = true;
         assert_eq!(State::of(&paused), State::Paused);
     }
