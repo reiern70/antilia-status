@@ -231,7 +231,7 @@ dependencies = [
 [[package]]
 name = "bails"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#149579834832ba5dcfe2a00774b39778919bb82e"
+source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
 dependencies = [
  "bails-macros",
  "bails-template",
@@ -281,7 +281,7 @@ dependencies = [
 [[package]]
 name = "bails-axum"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#149579834832ba5dcfe2a00774b39778919bb82e"
+source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
 dependencies = [
  "axum",
  "bails",
@@ -295,7 +295,7 @@ dependencies = [
 [[package]]
 name = "bails-macros"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#149579834832ba5dcfe2a00774b39778919bb82e"
+source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
 dependencies = [
  "bails-template",
  "proc-macro2",
@@ -306,7 +306,7 @@ dependencies = [
 [[package]]
 name = "bails-sqlx"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#149579834832ba5dcfe2a00774b39778919bb82e"
+source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
 dependencies = [
  "bails",
  "bytes",
@@ -320,12 +320,12 @@ dependencies = [
 [[package]]
 name = "bails-template"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#149579834832ba5dcfe2a00774b39778919bb82e"
+source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
 
 [[package]]
 name = "bails-test"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#149579834832ba5dcfe2a00774b39778919bb82e"
+source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
 dependencies = [
  "bails",
  "brotli",
@@ -890,7 +890,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3062,7 +3062,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
