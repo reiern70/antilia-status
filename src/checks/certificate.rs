@@ -118,21 +118,26 @@ fn date(seconds: u64) -> Option<String> {
 mod tests {
     use std::sync::Arc;
 
-    use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, date_time_ymd};
+    use rcgen::{
+        BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, date_time_ymd,
+    };
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
     use rustls::{ClientConfig, RootCertStore, ServerConfig};
     use tokio::io::AsyncWriteExt;
     use tokio_rustls::{TlsAcceptor, TlsConnector};
 
     use super::*;
+    use crate::checks::tls_provider;
 
     /// 1 January 2020 and 2090, in milliseconds.
     const Y2020: i64 = 1_577_836_800_000;
     const Y2090: i64 = 3_786_912_000_000;
 
-    fn authority() -> (CertificateDer<'static>, Issuer<'static, KeyPair>) {
+    /// The certificate and the key of an authority called `name`.
+    fn authority(name: &str) -> (CertificateDer<'static>, Issuer<'static, KeyPair>) {
         let key = KeyPair::generate().unwrap();
         let mut params = CertificateParams::new(Vec::new()).unwrap();
+        params.distinguished_name.push(DnType::CommonName, name);
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let root = params.self_signed(&key).unwrap().der().clone();
         (root, Issuer::new(params, key))
@@ -148,19 +153,18 @@ mod tests {
 
     /// Connects to a server with the certificate of `params`: the certificate the client saw, or its error.
     async fn handshake(params: CertificateParams, trusted: bool) -> io::Result<Vec<u8>> {
-        let (root, issuer) = authority();
+        let (root, issuer) = authority("Ours");
         let key = KeyPair::generate().unwrap();
         let certificate = params.signed_by(&key, &issuer).unwrap().der().clone();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let server = ServerConfig::builder_with_provider(provider.clone())
+        let server = ServerConfig::builder_with_provider(tls_provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![certificate], PrivateKeyDer::Pkcs8(key.serialize_der().into()))
             .unwrap();
         let mut roots = RootCertStore::empty();
-        roots.add(if trusted { root } else { authority().0 }).unwrap();
-        let client = ClientConfig::builder_with_provider(provider)
+        roots.add(if trusted { root } else { authority("Another").0 }).unwrap();
+        let client = ClientConfig::builder_with_provider(tls_provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)
@@ -183,7 +187,7 @@ mod tests {
 
     /// The error of a client that `answer` is sent to, whereupon the connection closes.
     async fn answered(answer: &[u8]) -> io::Error {
-        let client = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        let client = ClientConfig::builder_with_provider(tls_provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(RootCertStore::empty())
