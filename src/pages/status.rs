@@ -59,19 +59,22 @@ struct Service {
 
 /// What the page last showed, which the requests share.
 #[derive(Clone, Default)]
-pub struct Kept(Arc<Mutex<Option<(Instant, Arc<Shown>)>>>);
+pub struct Kept(Arc<Mutex<Option<Reading>>>);
+
+/// What was read, and when.
+struct Reading(Instant, Arc<Shown>);
 
 impl Kept {
     /// What to show: what was kept, or read from `store` when that is too old. The others wait for the one who reads.
     async fn get(&self, store: &Store) -> Result<Arc<Shown>, sqlx::Error> {
         let mut kept = self.0.lock().await;
-        if let Some((read_at, shown)) = &*kept
+        if let Some(Reading(read_at, shown)) = &*kept
             && read_at.elapsed() < KEPT_FOR
         {
             return Ok(shown.clone());
         }
         let shown = Arc::new(Shown::read(store, crate::now()).await?);
-        *kept = Some((Instant::now(), shown.clone()));
+        *kept = Some(Reading(Instant::now(), shown.clone()));
         Ok(shown)
     }
 }
