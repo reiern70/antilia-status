@@ -15,6 +15,16 @@ pub struct Listed {
     pub up: Option<bool>,
 }
 
+/// When a monitor that is not paused is to be checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Planned {
+    pub id: i64,
+    /// `0` when it is not planned yet: the monitor is new, or its settings changed.
+    pub next_check_at: i64,
+    pub interval_s: u32,
+    pub timeout_s: u32,
+}
+
 impl Store {
     /// The first `limit` monitors, by name, whose name, address or group holds `text`; any when it is empty.
     pub async fn monitors_with(&self, text: &str, limit: u32) -> Result<Vec<Listed>, sqlx::Error> {
@@ -30,6 +40,33 @@ impl Store {
         .bind(limit)
         .fetch_all(self.pool())
         .await
+    }
+
+    /// When each monitor that is not paused is to be checked, the first ones first.
+    pub async fn planned(&self) -> Result<Vec<Planned>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT id, next_check_at, interval_s, timeout_s
+             FROM monitor JOIN monitor_state ON monitor_id = id
+             WHERE NOT paused
+             ORDER BY next_check_at, id",
+        )
+        .fetch_all(self.pool())
+        .await
+    }
+
+    /// Plans the next check of `monitor` at `next`, unless its settings changed since they were read: then it stays not
+    /// planned, and is checked with the new ones.
+    pub async fn plan_check(&self, monitor: &Monitor, next: i64) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE monitor_state SET next_check_at = ?
+             WHERE monitor_id = ? AND EXISTS (SELECT 1 FROM monitor WHERE id = monitor_id AND revision = ?)",
+        )
+        .bind(next)
+        .bind(monitor.id)
+        .bind(monitor.revision)
+        .execute(self.pool())
+        .await?;
+        Ok(())
     }
 
     /// The settings of the monitor `id`.

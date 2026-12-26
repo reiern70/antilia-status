@@ -11,14 +11,14 @@ mod reports;
 mod results;
 mod users;
 
-pub use monitors::Listed;
-pub use results::Recorded;
-
 use std::path::Path;
 use std::time::Duration;
 
 use sqlx::sqlite::{Sqlite, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{SqlitePool, Transaction};
+
+pub use monitors::{Listed, Planned};
+pub use results::{Keep, MonitorState, Recorded, Span, StoredResult, remove_old_history};
 
 /// The database. Clones share its connections.
 #[derive(Clone, Debug)]
