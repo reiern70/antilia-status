@@ -127,6 +127,7 @@ mod tests {
     use tokio_rustls::{TlsAcceptor, TlsConnector};
 
     use super::*;
+    use crate::checks::tls_provider;
 
     /// 1 January 2020 and 2090, in milliseconds.
     const Y2020: i64 = 1_577_836_800_000;
@@ -155,13 +156,17 @@ mod tests {
         let (root, issuer) = authority("Ours");
         let key = KeyPair::generate().unwrap();
         let certificate = params.signed_by(&key, &issuer).unwrap().der().clone();
-        let server = ServerConfig::builder()
+        let server = ServerConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![certificate], PrivateKeyDer::Pkcs8(key.serialize_der().into()))
             .unwrap();
         let mut roots = RootCertStore::empty();
         roots.add(if trusted { root } else { authority("Another").0 }).unwrap();
-        let client = ClientConfig::builder()
+        let client = ClientConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
 
@@ -182,7 +187,9 @@ mod tests {
 
     /// The error of a client that `answer` is sent to, whereupon the connection closes.
     async fn answered(answer: &[u8]) -> io::Error {
-        let client = ClientConfig::builder()
+        let client = ClientConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(RootCertStore::empty())
             .with_no_client_auth();
         let (near, mut far) = tokio::io::duplex(64 * 1024);
