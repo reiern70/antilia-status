@@ -41,3 +41,18 @@ a { color: var(--sea); }
 .down { color: var(--down); fill: var(--down); }
 .none { color: var(--soft); fill: var(--none); }
 .planned { color: var(--planned); fill: var(--planned); }
+
+/* The public status page. */
+.status h2 { font-size: 1.125rem; margin: 2rem 0 .75rem; }
+.status h3 { font-size: 1rem; margin: 0; }
+.status ul { list-style: none; margin: 0; padding: 0; }
+.status .overall { font-size: 1.125rem; font-weight: 600; border-left: .375rem solid; }
+.status .rows > li + li { margin-top: .75rem; }
+.status .service { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
+.status h3, .status .notes { overflow-wrap: anywhere; }
+.status .state { font-weight: 600; }
+.status p { margin: 0; }
+.status .notes > li { margin-top: .75rem; padding-left: .75rem; border-left: 2px solid var(--line); }
+.status footer { margin-top: 2.5rem; font-size: .875rem; }
+.days { display: block; width: 100%; height: 2rem; margin: .5rem 0 .25rem; }
+.ends { display: flex; justify-content: space-between; font-size: .875rem; }

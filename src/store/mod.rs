@@ -7,6 +7,7 @@ mod channels;
 mod incidents;
 mod maintenance;
 mod monitors;
+pub mod public;
 mod results;
 mod users;
 

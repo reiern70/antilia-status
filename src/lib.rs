@@ -50,5 +50,6 @@ pub fn app(store: Store, bell: Bell) -> AppBuilder {
         .mount::<pages::alerts::AlertsPage>("/admin/alerts")
         .extension(store)
         .extension(bell)
+        .extension(pages::status::Kept::default())
         .texts(texts)
 }
