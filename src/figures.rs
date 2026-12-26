@@ -77,12 +77,12 @@ impl Summary {
     pub fn uptime(&self) -> Option<f64> {
         let counted = self.counted();
         let good = counted - self.failures.clamp(0, counted);
-        (counted > 0).then(|| good as f64 / counted as f64)
+        (counted > 0).then_some(good as f64 / counted as f64)
     }
 
     /// The average response time in milliseconds, or `None` when no check was timed.
     pub fn average(&self) -> Option<f64> {
-        (self.timed > 0).then(|| self.millis_sum as f64 / self.timed as f64)
+        (self.timed > 0).then_some(self.millis_sum as f64 / self.timed as f64)
     }
 
     /// How the period was.
