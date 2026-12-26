@@ -18,6 +18,7 @@ use hyper::header::{
 use hyper::{Method, Request, Response, Uri};
 use hyper_util::rt::TokioIo;
 use rustls::client::Resumption;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -152,6 +153,15 @@ fn redirected(url: &Url, location: &HeaderValue) -> Result<Url, String> {
     Ok(next)
 }
 
+/// The cryptography of every TLS connection of the program: ring's, which needs no more than a C compiler to build.
+#[expect(
+    deprecated,
+    reason = "rustls prefers aws-lc-rs for its post-quantum key exchange; ring's is not broken"
+)]
+pub(crate) fn provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// How the program makes a connection secure. Clones share it; make it once, for the roots are read from the disk.
 #[derive(Clone, Debug)]
 pub struct Tls(Arc<ClientConfig>);
@@ -172,7 +182,9 @@ impl Default for Tls {
 impl Tls {
     /// Trusts the certificates `roots` signed.
     pub fn with_roots(roots: RootCertStore) -> Self {
-        let mut config = ClientConfig::builder()
+        let mut config = ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring has the default versions of TLS")
             .with_root_certificates(roots)
             .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
@@ -654,7 +666,9 @@ mod tests {
         let mut roots = RootCertStore::empty();
         roots.add(certificate.clone()).unwrap();
 
-        let config = ServerConfig::builder()
+        let config = ServerConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![certificate], PrivatePkcs8KeyDer::from(key.serialize_der()).into())
             .unwrap();
