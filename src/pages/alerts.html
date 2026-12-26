@@ -1,4 +1,60 @@
 <bails:extend layout="admin.html">
 <bails:head><title>Alerts · Antilia Status</title></bails:head>
 <h1>Alerts</h1>
+<p class="soft">Who is told when an incident opens and when it closes.</p>
+<ul class="messages" bails:id="messages" role="status"></ul>
+
+<section class="card alerts" aria-labelledby="addresses">
+<h2 id="addresses">Email addresses</h2>
+<p class="soft" bails:id="none">No address yet: nobody gets an email.</p>
+<ul class="rows">
+<li bails:id="emails">
+<div><strong bails:id="name">Ana</strong> <span class="soft" bails:id="off">Off</span><br><span class="long" bails:id="address">ana@example.com</span></div>
+<div class="actions">
+<a href="#" bails:id="test">Send a test</a>
+<a href="#" bails:id="turn-off">Turn off</a>
+<a href="#" bails:id="turn-on">Turn on</a>
+<a href="#" bails:id="delete">Delete</a>
+<span bails:id="confirm">Delete it? <a href="#" bails:id="yes">Yes</a> <a href="#" bails:id="no">No</a></span>
+</div>
+</li>
+</ul>
+<form bails:id="new">
+<h3>Add an address</h3>
+<div class="fields">
+<label>Name <input type="text" autocomplete="off" bails:id="name"></label>
+<label>Email <input type="email" autocomplete="off" bails:id="email"></label>
+</div>
+<p><button bails:id="add">Add</button></p>
+</form>
+</section>
+
+<section class="card alerts" aria-labelledby="mail-server">
+<h2 id="mail-server">Mail server</h2>
+<p class="soft" bails:id="missing">There is none yet, so no email can be sent.</p>
+<form bails:id="server">
+<div class="fields">
+<label>Server <input type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="mail.example.com" bails:id="host"></label>
+<label>Port <input type="number" bails:id="port"></label>
+<label>Encryption <select bails:id="security"></select></label>
+<label>Emails come from <input type="email" autocomplete="off" placeholder="status@example.com" bails:id="from"></label>
+<label>User <input type="text" autocomplete="off" autocapitalize="none" spellcheck="false" bails:id="user"></label>
+<label>Password <input type="password" autocomplete="new-password" bails:id="password"></label>
+</div>
+<p class="soft" bails:id="kept">A password is kept. It is never shown; leave the field empty to keep it.</p>
+<p class="soft">Leave the user empty when the server asks for none.</p>
+<p><button bails:id="save">Save</button></p>
+</form>
+</section>
+
+<section class="card alerts" aria-labelledby="last-alerts">
+<h2 id="last-alerts">Last alerts</h2>
+<p class="soft" bails:id="quiet">None was needed yet.</p>
+<ul class="rows">
+<li bails:id="deliveries">
+<div><strong bails:id="about">Shop</strong> <span bails:id="event">down</span><br><span class="soft">To <span bails:id="channel">Ana</span></span></div>
+<div class="long" bails:id="outcome">Sent 2026-12-26 14:05 UTC</div>
+</li>
+</ul>
+</section>
 </bails:extend>
