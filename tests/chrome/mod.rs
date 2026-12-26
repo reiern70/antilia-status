@@ -1,5 +1,7 @@
 //! A site served on a port of this machine, and a headless Chrome that opens it.
 
+#![allow(dead_code, reason = "a test uses its part")]
+
 use std::fmt::Display;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -29,15 +31,10 @@ pub struct Window(pub i64, pub i64, pub bool);
 pub const COMPUTER: Window = Window(1024, 768, false);
 pub const PHONE: Window = Window(360, 640, true);
 
-/// A tab of a browser of its own, on the site. What goes wrong in its pages fails the test in [`close`](Self::close).
+/// A browser of its own, and the site it opens.
 pub struct Chrome {
-    page: Page,
     browser: chromiumoxide::Browser,
     site: String,
-    /// What the browser logs, as a file that is missing or what the page's Content Security Policy refused.
-    log: EventStream<EventEntryAdded>,
-    /// What the scripts throw and nobody catches.
-    thrown: EventStream<EventExceptionThrown>,
     /// The server and the reader of the browser's messages.
     tasks: [JoinHandle<()>; 2],
     /// Holds the browser's profile, which goes with it.
@@ -45,7 +42,7 @@ pub struct Chrome {
 }
 
 impl Chrome {
-    /// Serves `app`, and starts Chrome with an empty tab.
+    /// Serves `app`, and starts Chrome.
     pub async fn on(app: App) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
@@ -66,12 +63,7 @@ impl Chrome {
             .expect("Chrome or Chromium is on the PATH, or at the path in CHROME");
         let (browser, mut messages) = chromiumoxide::Browser::launch(config).await.expect("Chrome starts");
         let reader = tokio::spawn(async move { while messages.next().await.is_some() {} });
-        let page = browser.new_page("about:blank").await.unwrap();
-        page.enable_log().await.unwrap();
         Self {
-            log: page.event_listener().await.unwrap(),
-            thrown: page.event_listener().await.unwrap(),
-            page,
             browser,
             site,
             tasks: [server, reader],
@@ -79,6 +71,43 @@ impl Chrome {
         }
     }
 
+    /// Opens an empty tab in front of the others, with whom it shares who is signed in.
+    pub async fn tab(&self, window: Window) -> Tab {
+        let page = self.browser.new_page("about:blank").await.unwrap();
+        page.enable_log().await.unwrap();
+        let tab = Tab {
+            log: page.event_listener().await.unwrap(),
+            thrown: page.event_listener().await.unwrap(),
+            page,
+            site: self.site.clone(),
+        };
+        tab.resize(window).await;
+        tab
+    }
+
+    /// Closes the browser. Fails when a page of `tabs` had an error that [`Tab::errors`] did not give before.
+    pub async fn close(mut self, tabs: impl IntoIterator<Item = Tab>) {
+        let mut errors = Vec::new();
+        for mut tab in tabs {
+            errors.append(&mut tab.errors().await);
+        }
+        self.browser.close().await.unwrap();
+        self.browser.wait().await.unwrap();
+        assert!(errors.is_empty(), "the pages have errors: {errors:#?}");
+    }
+}
+
+/// A tab, whose pages must have no errors: see [`Chrome::close`].
+pub struct Tab {
+    page: Page,
+    site: String,
+    /// What the browser logs, as a file that is missing or what the page's Content Security Policy refused.
+    log: EventStream<EventEntryAdded>,
+    /// What the scripts throw and nobody catches.
+    thrown: EventStream<EventExceptionThrown>,
+}
+
+impl Tab {
     pub async fn resize(&self, Window(width, height, phone): Window) {
         self.page
             .execute(SetDeviceMetricsOverrideParams::new(width, height, 1.0, phone))
@@ -125,8 +154,31 @@ impl Chrome {
         }
     }
 
-    /// Clicks the middle of the element `selector` names, as a mouse does.
+    /// Waits until the page at `path` is loaded, and has the heading `heading`.
+    pub async fn wait_for_page(&self, path: &str, heading: &str) {
+        self.wait_for(&format!(
+            "location.pathname === {} && document.readyState === 'complete' \
+             && document.querySelector('h1')?.textContent.trim() === {}",
+            quoted(path),
+            quoted(heading)
+        ))
+        .await;
+    }
+
+    /// Waits until the element `selector` names is there and holds `text`.
+    pub async fn wait_for_text(&self, selector: &str, text: &str) {
+        self.wait_for(&format!(
+            "Boolean(document.querySelector({})?.textContent.includes({}))",
+            quoted(selector),
+            quoted(text)
+        ))
+        .await;
+    }
+
+    /// Clicks the middle of the element `selector` names, once it is there, as a mouse does.
     pub async fn click(&self, selector: &str) {
+        self.wait_for(&format!("document.querySelector({}) !== null", quoted(selector)))
+            .await;
         let element = self
             .page
             .find_element(selector)
@@ -138,20 +190,26 @@ impl Chrome {
             .unwrap_or_else(|error| panic!("`{selector}` takes no click: {error}"));
     }
 
-    /// Fails when the page is wider than its window, which a phone would scroll sideways, and names what sticks out.
+    /// Fails when the page is wider than its window, which a phone would scroll sideways.
     pub async fn assert_fits(&self) {
-        let wide: Vec<String> = self
-            .eval(
-                "(() => {
-                    const root = document.documentElement;
-                    if (root.scrollWidth <= root.clientWidth) return [];
-                    return [location.pathname, ...[...document.body.querySelectorAll('*')]
-                        .filter((element) => element.getBoundingClientRect().right > root.clientWidth + 1)
-                        .map((element) => element.outerHTML.slice(0, 120))];
-                })()",
-            )
-            .await;
+        let wide = self.too_wide().await;
         assert!(wide.is_empty(), "wider than the window: {wide:#?}");
+    }
+
+    /// When the page is wider than its window, its path and what sticks out of it.
+    pub async fn too_wide(&self) -> Vec<String> {
+        self.eval(
+            "(() => {
+                const root = document.documentElement;
+                if (root.scrollWidth <= root.clientWidth) return [];
+                const outside = [...document.body.querySelectorAll('*')]
+                    .filter((element) => element.getBoundingClientRect().right > root.clientWidth + 1)
+                    .slice(0, 8)
+                    .map((element) => element.outerHTML.slice(0, 120));
+                return [`${location.pathname}: ${root.scrollWidth} in ${root.clientWidth}`, ...outside];
+            })()",
+        )
+        .await
     }
 
     /// The errors of the pages since the last call.
@@ -175,12 +233,32 @@ impl Chrome {
         errors
     }
 
-    /// Closes the browser. Fails when a page had an error that [`errors`](Self::errors) did not give before.
-    pub async fn close(mut self) {
-        let errors = self.errors().await;
-        self.browser.close().await.unwrap();
-        self.browser.wait().await.unwrap();
-        assert!(errors.is_empty(), "the pages have errors: {errors:#?}");
+    /// Types `text` into the empty field `selector` names.
+    pub async fn fill(&self, selector: &str, text: &str) {
+        self.click(selector).await;
+        let field = self.page.find_element(selector).await.unwrap();
+        field.type_str(text).await.unwrap();
+        let typed: String = self
+            .eval(&format!("document.querySelector({}).value", quoted(selector)))
+            .await;
+        assert_eq!(typed, text, "{selector}");
+    }
+
+    /// Chooses `value` in the field of a date and time `selector` names, whose keys depend on the browser's language.
+    pub async fn choose(&self, selector: &str, value: &str) {
+        let chosen: String = self
+            .eval(&format!(
+                "(() => {{
+                    const field = document.querySelector({});
+                    field.value = {};
+                    for (const name of ['input', 'change']) field.dispatchEvent(new Event(name, {{ bubbles: true }}));
+                    return field.value;
+                }})()",
+                quoted(selector),
+                quoted(value)
+            ))
+            .await;
+        assert_eq!(chosen, value, "{selector}");
     }
 }
 
@@ -195,4 +273,14 @@ impl Drop for Chrome {
 
 fn text(error: impl Display) -> String {
     error.to_string()
+}
+
+/// The selector of the element of the component at `path`, as `form:name`, which it says in development.
+pub fn by_path(path: &str) -> String {
+    format!("[bails\\:path={}]", quoted(path))
+}
+
+/// `text` as a string of JavaScript, and of CSS.
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap()
 }
