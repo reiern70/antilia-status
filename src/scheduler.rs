@@ -451,6 +451,12 @@ mod tests {
         // Each is planned by now, so none is checked again.
         sleep(Duration::from_millis(1_500)).await;
         assert_eq!(site.fake.count("a"), 10);
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM check_result WHERE up")
+            .fetch_one(site.store.pool())
+            .await
+            .unwrap();
+        assert_eq!(kept, 10);
+        assert_eq!(site.bell.wait_for_changes().await.monitors.len(), 10);
     }
 
     #[tokio::test]
