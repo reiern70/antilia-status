@@ -9,8 +9,10 @@ pub mod http;
 pub mod reach;
 pub mod tcp;
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use rustls::crypto::CryptoProvider;
 use tokio::time::timeout;
 
 use crate::checks::reach::Policy;
@@ -57,6 +59,15 @@ impl CheckResult {
             cert_expires_at: None,
         }
     }
+}
+
+/// The cryptography of every TLS connection, named here alone: give it to `builder_with_provider`.
+#[expect(
+    deprecated,
+    reason = "rustls prefers aws-lc-rs, which has post-quantum key exchange; ring has none"
+)]
+pub fn tls_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Makes the checks. Clones share what it keeps.
