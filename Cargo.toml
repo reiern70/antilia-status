@@ -1,0 +1,36 @@
+[package]
+name = "antilia-status"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "An uptime monitor with a public status page, to host yourself"
+license = "Apache-2.0"
+repository = "https://github.com/reiern70/antilia-status"
+publish = false
+
+[dependencies]
+axum = "0.8"
+# From Git until 0.2.0 is on crates.io; Cargo.lock pins the commit.
+bails = { git = "https://github.com/reiern70/bails", branch = "main" }
+bails-axum = { git = "https://github.com/reiern70/bails", branch = "main" }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["now", "std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["derive", "macros", "migrate", "runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+x509-parser = "0.18"
+
+[dev-dependencies]
+bails-test = { git = "https://github.com/reiern70/bails", branch = "main" }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util"] }
