@@ -10,3 +10,5 @@
 - Charts are SVG drawn on the server (`src/chart.rs`), without a script.
 - What Bails lacks, or what gets in the way, goes into the pull request under "Bails", with the evidence.
 - Before a pull request: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+- The main paths in a real browser: `cargo test --test browser -- --ignored`, which needs Chrome or Chromium. The plain
+  `cargo test` leaves them out; the continuous integration runs them.
