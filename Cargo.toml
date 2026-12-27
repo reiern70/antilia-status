@@ -10,13 +10,12 @@ publish = false
 
 [dependencies]
 # Bails' widgets: the tables and the dialogs of an administrator's pages.
-antilia-widgets = { git = "https://github.com/reiern70/bails", branch = "main", default-features = false }
+antilia-widgets = { version = "0.2", default-features = false }
 argon2 = "0.6"
 axum = "0.8"
-# The main branch, as Cargo.lock pins it, until 0.2.0 is on crates.io.
-bails = { git = "https://github.com/reiern70/bails", branch = "main" }
-bails-axum = { git = "https://github.com/reiern70/bails", branch = "main" }
-bails-sqlx = { git = "https://github.com/reiern70/bails", branch = "main", features = ["sqlite"] }
+bails = "0.2"
+bails-axum = "0.2"
+bails-sqlx = { version = "0.2", features = ["sqlite"] }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["now", "std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
@@ -52,7 +51,7 @@ wasm = ["dep:wasmi"]
 landlock = "0.4"
 
 [dev-dependencies]
-bails-test = { git = "https://github.com/reiern70/bails", branch = "main" }
+bails-test = "0.2"
 # Chrome, for tests/browser.rs.
 chromiumoxide = { version = "0.9", default-features = false }
 http = "1"
