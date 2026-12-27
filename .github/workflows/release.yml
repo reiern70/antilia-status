@@ -132,7 +132,7 @@ jobs:
               --label org.opencontainers.image.licenses=Apache-2.0 \
               --tag "$IMAGE:$version-$platform" .
           done
-          docker run --detach --name try "$IMAGE:$version-amd64"
+          docker run --detach --name try --env ANTILIA_PUBLIC_URL=http://localhost:3000 "$IMAGE:$version-amd64"
           sleep 3
           docker exec try /antilia-status health
           docker push "$IMAGE:$version-amd64"
