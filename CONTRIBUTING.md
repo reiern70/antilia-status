@@ -19,8 +19,8 @@
 
 ## A release
 
-1. Before the first: `Cargo.toml` takes Bails from crates.io, and `README.md`, `SECURITY.md` and `docs/installing.md` no
-   longer say that there is no release, and tell where the binaries and the image are. From then on
+1. Before the first: `README.md`, `SECURITY.md` and `docs/installing.md` no longer say that there is no release, and tell
+   where the binaries and the image are. From then on
    `migrations/0001_first_version.sql` never changes: each change of the tables is a migration of its own, or whoever
    updates loses their data.
 2. The version in `Cargo.toml` and `Cargo.lock`, on `main`, and a tag of it there: `git tag v0.1.0 && git push origin
