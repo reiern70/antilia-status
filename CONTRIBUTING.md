@@ -16,3 +16,16 @@
   `cargo clippy --all-targets --no-default-features -- -D warnings`.
 - The main paths in a real browser: `cargo test --test browser -- --ignored`, which needs Chrome or Chromium. The plain
   `cargo test` leaves them out; the continuous integration runs them.
+
+## A release
+
+1. Before the first: `Cargo.toml` takes Bails from crates.io, and `README.md`, `SECURITY.md` and `docs/installing.md` no
+   longer say that there is no release, and tell where the binaries and the image are. From then on
+   `migrations/0001_first_version.sql` never changes: each change of the tables is a migration of its own, or whoever
+   updates loses their data.
+2. The version in `Cargo.toml` and `Cargo.lock`, on `main`, and a tag of it there: `git tag v0.1.0 && git push origin
+   v0.1.0`.
+3. `.github/workflows/release.yml` builds the binaries for x86-64 and ARM, tries them, and puts them into a draft of a
+   release, which only the maintainers see.
+4. Read the draft, write what is new, and publish it on GitHub. That pushes the image to `ghcr.io`, made of the same
+   binaries. A package there is private at first: after the first release, make it public in its settings.
