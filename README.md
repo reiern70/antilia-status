@@ -6,6 +6,18 @@ program to host yourself, written in Rust with [Bails](https://github.com/reiern
 **There is no release yet.** What is below works on the development branch, and can be built from it:
 [docs/installing.md](docs/installing.md).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/status-dark.png">
+  <img src="docs/pictures/status.png" alt="The public status page: a service is down, with the notes written for the users, a maintenance is planned, and each service has a strip of its last 90 days.">
+</picture>
+
+What your users see, and below what you see of one monitor. The services are made up.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/monitor-dark.png">
+  <img src="docs/pictures/monitor.png" alt="The page of a monitor: its uptime, its response times of the last 24 hours as a chart, and how many checks failed.">
+</picture>
+
 ## What it does
 
 - **Monitors**: an address and how often to check it: over HTTP (status, a text in the answer, the days left of the
@@ -26,6 +38,10 @@ program to host yourself, written in Rust with [Bails](https://github.com/reiern
 ## Later
 
 PostgreSQL, ping, several users with roles, an API, translations.
+
+## Security
+
+[SECURITY.md](SECURITY.md) tells how to report a hole in private.
 
 ## License
 

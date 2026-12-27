@@ -94,7 +94,8 @@ dependencies = [
 [[package]]
 name = "antilia-widgets"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e92a49fa43b68b71fa91a04c00871271cfc83567fe9c22fb388cf90b42ec84a"
 dependencies = [
  "bails",
  "base64 0.23.1",
@@ -280,7 +281,8 @@ dependencies = [
 [[package]]
 name = "bails"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd018daf7be7053dfb8a71ef51caf8036e40130481db28d80d32e38408a39131"
 dependencies = [
  "bails-macros",
  "bails-template",
@@ -330,7 +332,8 @@ dependencies = [
 [[package]]
 name = "bails-axum"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "339658a9164d497c6f406e707ff7b94f69d1fd25a487815cf032c84152ff79fe"
 dependencies = [
  "axum",
  "bails",
@@ -344,7 +347,8 @@ dependencies = [
 [[package]]
 name = "bails-macros"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf03d1cf24bc1d55df1d9f341f3409bae02db4299bcbb656275e4991b7dcbd37"
 dependencies = [
  "bails-template",
  "proc-macro2",
@@ -355,7 +359,8 @@ dependencies = [
 [[package]]
 name = "bails-sqlx"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d384ec4005148dc3d8f2427ac168a1097ca92186222a13688d6064867718a37"
 dependencies = [
  "bails",
  "bytes",
@@ -369,12 +374,14 @@ dependencies = [
 [[package]]
 name = "bails-template"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b99034ff9a31ef2721e485a2be05b9921f71bc06259639f90060146d4474558"
 
 [[package]]
 name = "bails-test"
 version = "0.2.0"
-source = "git+https://github.com/reiern70/bails?branch=main#3c0e547332e49f2d7d604f540e62fee3d8701f95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e2d99fc772452b0a650274ae9d66bce0d6d3653879724c74974c8cd8677488a"
 dependencies = [
  "bails",
  "brotli",

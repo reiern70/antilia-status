@@ -65,8 +65,8 @@ const STEP: usize = 10;
 /// tells its numbers under the pointer.
 ///
 /// The line is broken where checks failed or there was none for longer than `apart` milliseconds, which is more than
-/// the time between two checks. `labels` is how many times are written below, and must divide the steps evenly.
-pub fn response_times(steps: &[Summary], apart: i64, labels: usize) -> TrustedHtml {
+/// the time between two checks. Below, the time of the first step and of each `every` steps after it.
+pub fn response_times(steps: &[Summary], apart: i64, every: usize) -> TrustedHtml {
     let timed = steps.iter().any(|step| step.timed > 0);
     let highest = steps
         .iter()
@@ -142,17 +142,28 @@ pub fn response_times(steps: &[Summary], apart: i64, labels: usize) -> TrustedHt
             told(step),
         );
     }
-    html.push_str("</svg><div class=\"times-labels\">");
-    let every = (steps.len() / labels.max(1)).max(1);
+    // An image of its own, without a `viewBox`, so that its text keeps its form. A place in it is a part of the width.
+    html.push_str("</svg><svg class=\"times-labels\">");
+    let every = every.max(1);
     // Times within a day or two, dates over more.
     let format = match (steps.first(), steps.last()) {
         (Some(first), Some(last)) if last.start_at - first.start_at > 2 * DAY => "%b %-d",
         _ => "%H:%M",
     };
-    for step in steps.iter().step_by(every) {
-        let _ = write!(html, "<span>{}</span>", written(step.start_at, format));
+    for (n, step) in steps.iter().enumerate().step_by(every) {
+        // The last steps may be too few for the text.
+        if n > 0 && steps.len() - n < every / 2 {
+            break;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let x = (n * 100) as f64 / steps.len() as f64;
+        let _ = write!(
+            html,
+            "<g><line x1=\"{x:.2}%\" x2=\"{x:.2}%\" y2=\"100%\"/><text x=\"{x:.2}%\" dx=\"5\" y=\"1em\">{}</text></g>",
+            written(step.start_at, format)
+        );
     }
-    html.push_str("</div></div>");
+    html.push_str("</svg></div>");
     TrustedHtml::trust(html)
 }
 
@@ -418,10 +429,42 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("<div class=\"times-labels\"><span>00:00</span><span>00:02</span></div>"),
+            html.contains(">00:00</text>") && html.contains("<g><line x1=\"50.00%\" x2=\"50.00%\" y2=\"100%\"/>"),
             "{html}"
         );
         assert!(!html.contains("style"), "{html}");
+    }
+
+    #[test]
+    fn a_time_is_written_below_its_step() {
+        let places = |count: usize, every: usize| -> Vec<(String, String)> {
+            let html = response_times(&steps(&vec![Some(100); count]), 60_000, every);
+            let labels = html.as_str().split("<text x=\"").skip(1);
+            labels
+                .map(|label| {
+                    let (x, rest) = label.split_once('"').unwrap();
+                    let text = rest.split_once('>').unwrap().1.split_once('<').unwrap().0;
+                    (x.to_owned(), text.to_owned())
+                })
+                .collect()
+        };
+        let told = |labels: &[(&str, &str)]| -> Vec<(String, String)> {
+            labels
+                .iter()
+                .map(|(x, text)| ((*x).to_owned(), (*text).to_owned()))
+                .collect()
+        };
+        // The running step is one more than the four parts: it moves the others, and has no room for a time.
+        assert_eq!(
+            places(41, 10),
+            told(&[
+                ("0.00%", "00:00"),
+                ("24.39%", "00:10"),
+                ("48.78%", "00:20"),
+                ("73.17%", "00:30")
+            ])
+        );
+        assert_eq!(places(4, 2), told(&[("0.00%", "00:00"), ("50.00%", "00:02")]));
     }
 
     #[test]
