@@ -171,8 +171,9 @@ summary.button::-webkit-details-marker { display: none; }
 .times-line { fill: none; stroke: var(--sea); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .times-step { fill: transparent; }
 .times-step:hover { fill: var(--ink); fill-opacity: .14; }
-.times-labels { grid-column: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin-top: .25rem; }
-.times-labels span { border-left: 1px solid var(--line); padding-left: .25rem; white-space: nowrap; }
+.times .times-labels { grid-column: 2; height: 1.2rem; margin-top: .25rem; overflow: visible; }
+.times-labels line { stroke: var(--line); }
+.times-labels text { fill: currentColor; }
 
 /* The page of one monitor. */
 .one-monitor > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
@@ -200,7 +201,7 @@ summary.button::-webkit-details-marker { display: none; }
 .one-monitor .reason { overflow-wrap: anywhere; }
 .past .reason { display: block; }
 @media (max-width: 40rem) {
-  .times-labels span:nth-child(even) { visibility: hidden; }
+  .times-labels g:nth-child(even) { visibility: hidden; }
 }
 /* The incidents: their list, the page of one, and their forms. */
 .incident-form { display: grid; gap: .75rem; margin: 0 0 1.5rem; }

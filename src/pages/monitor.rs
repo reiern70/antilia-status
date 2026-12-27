@@ -90,14 +90,16 @@ impl Period {
         (first * step, u16::try_from(running + 1 - first).unwrap_or(u16::MAX))
     }
 
-    /// How many times are written below the chart.
-    fn labels(self) -> usize {
-        match self {
-            Self::Day => 4,
-            Self::Week => 7,
-            Self::Month | Self::Quarter => 6,
-            Self::Year => 5,
-        }
+    /// How many steps of `step` there are from one time below the chart to the next.
+    fn labels(self, step: i64) -> usize {
+        let every = match self {
+            Self::Day => 6 * HOUR,
+            Self::Week => DAY,
+            Self::Month => 5 * DAY,
+            Self::Quarter => 15 * DAY,
+            Self::Year => 73 * DAY,
+        };
+        usize::try_from(every / step).unwrap_or(1)
     }
 
     /// From when until when it is at `now`, with the length of a step of the chart and how many there are.
@@ -337,7 +339,7 @@ impl DataPage for MonitorPage {
                     let period = page.at().period;
                     // A step and a half, so that a check a little late does not break the line.
                     let apart = period.step(interval).max(interval).saturating_mul(3) / 2;
-                    chart::response_times(&page.data().steps, apart, period.labels())
+                    chart::response_times(&page.data().steps, apart, period.labels(period.step(interval)))
                 })
                 .set_attribute("aria-label", |page: &Shown| {
                     described(page.at().period, &page.data().sum)
